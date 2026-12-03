@@ -46,6 +46,8 @@ class QueuedPlayback:
     is_manual: bool
     created_at: float
     footprint: Set[str]
+    prewarm_ms: int = 0
+    audio_duration: Optional[float] = None
 
 
 def resolve_audio_category(category: str = "", filename: str = "", title: str = "") -> Tuple[str, int]:
@@ -258,7 +260,9 @@ class AudioEngine:
         target_endpoints: Optional[List[str]] = None,
         target_desc: Optional[str] = None,
         category: str = "biasa",
-        is_manual: bool = True
+        is_manual: bool = True,
+        prewarm_ms: int = 0,
+        audio_duration: Optional[float] = None,
     ) -> dict:
         """
         Memulai playback audio dengan Multi-Zone Parallel Streaming & Priority Queue.
@@ -324,7 +328,9 @@ class AudioEngine:
                         priority=prio,
                         is_manual=False,
                         created_at=time.time(),
-                        footprint=footprint
+                        footprint=footprint,
+                        prewarm_ms=prewarm_ms,
+                        audio_duration=audio_duration,
                     )
                     self.playback_queue.append(q_item)
                     self.playback_queue.sort(key=lambda x: (x.priority, x.created_at))
@@ -344,7 +350,9 @@ class AudioEngine:
                 target_desc=desc,
                 target_endpoints=target_endpoints,
                 footprint=footprint,
-                rtp_list=rtp_list
+                rtp_list=rtp_list,
+                prewarm_ms=prewarm_ms,
+                audio_duration=audio_duration,
             )
 
         self.notify_listeners()
@@ -362,10 +370,13 @@ class AudioEngine:
         target_desc: str,
         target_endpoints: Optional[List[str]],
         footprint: Set[str],
-        rtp_list: List[str]
+        rtp_list: List[str],
+        prewarm_ms: int = 0,
+        audio_duration: Optional[float] = None,
     ) -> str:
         session_id = uuid.uuid4().hex[:8]
-        duration = self.get_audio_duration(file_path)
+        duration = audio_duration if audio_duration is not None else self.get_audio_duration(file_path)
+        duration += prewarm_ms / 1000
         path_obj = Path(file_path)
 
         session = PlaybackSession(
@@ -387,11 +398,12 @@ class AudioEngine:
         net_cmd_args = []
         if rtp_list:
             codec = get_settings().get("audio_codec", DEFAULT_CODEC)
-            net_cmd_args = rtp_output_args(codec, rtp_list, random.randint(1, 2**31 - 1))
+            net_cmd_args = rtp_output_args(codec, rtp_list, random.randint(1, 2**31 - 1), prewarm_ms)
 
         if net_cmd_args:
             net_cmd = [
-                "ffmpeg", "-re", "-y",
+                "ffmpeg", "-y",
+                *([] if prewarm_ms else ["-re"]),
                 "-i", str(path_obj.resolve()),
                 *net_cmd_args
             ]
@@ -407,8 +419,10 @@ class AudioEngine:
                 log_event("RTP_ERROR", f"Gagal menjalankan ffmpeg stream sesi {session_id}: {e}", level="ERROR")
 
         if enable_local:
+            local_filter = ["-af", f"adelay={prewarm_ms}:all=1"] if prewarm_ms else []
             local_cmd = [
                 "ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet",
+                *local_filter,
                 str(path_obj.resolve())
             ]
             try:
@@ -514,7 +528,9 @@ class AudioEngine:
                         target_desc=candidate.target_desc or "Semua Speaker",
                         target_endpoints=candidate.rtp_list,
                         footprint=candidate.footprint,
-                        rtp_list=candidate.rtp_list
+                        rtp_list=candidate.rtp_list,
+                        prewarm_ms=candidate.prewarm_ms,
+                        audio_duration=candidate.audio_duration,
                     )
                 except Exception as e:
                     log_event("SCHEDULE_ERROR", f"Gagal menjalankan item antrean '{candidate.title}': {e}", level="ERROR")

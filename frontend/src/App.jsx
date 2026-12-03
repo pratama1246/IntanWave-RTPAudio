@@ -1053,6 +1053,7 @@ export default function App() {
       // Tentukan hari apa saja jadwal ini diizinkan berjalan
       let allowedDays = [];
       const stype = s.schedule_type || 'daily';
+      if (stype === 'once' && !s.once_date) continue;
       if (stype === 'daily') {
         allowedDays = [...DAY_CODES];
       } else if (stype === 'weekdays') {
@@ -1078,8 +1079,10 @@ export default function App() {
         const m = parseInt(parts[1], 10) || 0;
 
         // Cari waktu eksekusi terdekat (hari ini s.d. 7 hari ke depan)
-        for (let offset = 0; offset <= 7; offset++) {
-          const candidateDate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, h, m, 0, 0);
+        for (let offset = 0; offset <= (stype === 'once' ? 0 : 7); offset++) {
+          const candidateDate = stype === 'once'
+            ? new Date(s.once_date + 'T' + tStr + ':00+07:00')
+            : new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, h, m, 0, 0);
           const dayCode = DAY_CODES[candidateDate.getDay()];
 
           if (allowedDays.includes(dayCode) && candidateDate.getTime() > now.getTime()) {
@@ -1091,6 +1094,9 @@ export default function App() {
               dayLabel = 'Besok';
             } else if (offset > 1) {
               dayLabel = DAY_LABELS_INDO[dayCode] || dayCode;
+            }
+            if (stype === 'once') {
+              dayLabel = candidateDate.toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta' });
             }
 
             const days = Math.floor(diffMinutes / (24 * 60));
@@ -1468,6 +1474,7 @@ export default function App() {
       name: schedule.name,
       audio_file_id: schedule.audio_file_id || (audioList[0]?.id || ''),
       schedule_type: schedule.schedule_type || 'daily',
+      once_date: schedule.once_date || '',
       time_str: schedule.time_str || '08:00',
       days_of_week: schedule.days_of_week || 'mon,tue,wed,thu,fri',
       target_mode: schedule.target_mode || 'all',
@@ -1491,6 +1498,7 @@ export default function App() {
       name: schedule.name + ' Salinan',
       audio_file_id: schedule.audio_file_id || (audioList[0]?.id || ''),
       schedule_type: schedule.schedule_type || 'daily',
+      once_date: schedule.once_date || '',
       time_str: schedule.time_str || '08:00',
       days_of_week: schedule.days_of_week || 'mon,tue,wed,thu,fri',
       target_mode: schedule.target_mode || 'all',
@@ -1525,17 +1533,20 @@ export default function App() {
     setScheduleError('');
     try {
       let response;
+      const payload = newSchedule.schedule_type === 'once'
+        ? { ...newSchedule, time_str: parseScheduleTimes(newSchedule.time_str)[0] }
+        : newSchedule;
       if (editingScheduleId) {
         response = await fetch(`/api/schedules/${editingScheduleId}`, {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newSchedule)
+          body: JSON.stringify(payload)
         });
       } else {
         response = await fetch('/api/schedules', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newSchedule)
+          body: JSON.stringify(payload)
         });
       }
       if (!response.ok) {
@@ -1822,7 +1833,7 @@ export default function App() {
 
   // Helper relative schedule label
   const getScheduleLabel = (s) => {
-    if (s.schedule_type === 'once') return 'Sekali jalan';
+    if (s.schedule_type === 'once') return s.once_date ? 'Sekali siar · ' + s.once_date : 'Sekali siar · Pilih tanggal';
     if (s.schedule_type === 'interval') return `Tiap ${s.interval_hours || 2} jam`;
 
     const dow = s.days_of_week || '';
@@ -3056,14 +3067,27 @@ export default function App() {
             <fieldset className="form-section">
               <legend>Waktu siaran</legend>
               <div className="form-columns">
-                <div className="form-field"><label htmlFor="schedule-time">Jam pertama (WIB)</label><input id="schedule-time" type="time" required value={parseScheduleTimes(newSchedule.time_str)[0]} onChange={e => { if (!e.target.value) return; const times = parseScheduleTimes(newSchedule.time_str); setNewSchedule({ ...newSchedule, time_str: [...new Set([e.target.value, ...times.slice(1)])].join(', ') }); }} /></div>
+                <div className="form-field"><label htmlFor="schedule-time">{newSchedule.schedule_type === 'once' ? 'Jam siaran (WIB)' : 'Jam pertama (WIB)'}</label><input id="schedule-time" type="time" required value={parseScheduleTimes(newSchedule.time_str)[0]} onChange={e => {
+                  const time = e.target.value;
+                  if (!time) return;
+                  setNewSchedule(previous => {
+                    const extraTimes = previous.schedule_type === 'once' ? [] : parseScheduleTimes(previous.time_str).slice(1);
+                    return { ...previous, time_str: [...new Set([time, ...extraTimes])].join(', ') };
+                  });
+                }} /></div>
                 <div className="form-field"><label htmlFor="schedule-repeat">Pengulangan</label>
                   <CustomDropdown id="schedule-repeat" value={newSchedule.schedule_type === 'custom' && newSchedule.days_of_week === 'sat,sun' ? 'weekends' : newSchedule.schedule_type} onChange={value => { if (['daily', 'weekdays', 'weekends'].includes(value)) setSchedulePreset(value); else setNewSchedule({ ...newSchedule, schedule_type: value }); }} options={[{ value: 'daily', label: 'Setiap hari' }, { value: 'weekdays', label: 'Senin - Jumat' }, { value: 'weekends', label: 'Sabtu - Minggu' }, { value: 'custom', label: 'Pilih hari' }, { value: 'once', label: 'Sekali siar' }]} className="w-full" buttonClassName="w-full bg-white justify-between" />
                 </div>
               </div>
               {newSchedule.schedule_type === 'custom' && <div className="form-field"><span className="field-label">Hari siaran</span><div className="weekday-picker" role="group" aria-label="Hari siaran">{DAYS_CONFIG.map(day => <button key={day.key} type="button" aria-pressed={(newSchedule.days_of_week || '').split(',').includes(day.key)} onClick={() => toggleScheduleDay(day.key)} title={day.full}>{day.label}</button>)}</div></div>}
-              {parseScheduleTimes(newSchedule.time_str).length > 1 && <div className="extra-times" aria-label="Waktu tambahan">{parseScheduleTimes(newSchedule.time_str).slice(1).map(time => <span key={time}>{time}<button type="button" onClick={() => handleRemoveTime(time)} className="icon-dismiss" aria-label={'Hapus waktu ' + time}><X size={12} /></button></span>)}</div>}
-              <details className="form-disclosure"><summary>Tambah waktu lain</summary><div className="add-time-row"><label htmlFor="schedule-extra-time" className="sr-only">Waktu tambahan</label><input id="schedule-extra-time" type="time" value={scheduleTimeInput} onChange={e => setScheduleTimeInput(e.target.value)} /><button type="button" onClick={handleAddTime}>Tambahkan waktu</button></div><p className="field-hint">Audio dan tujuan yang sama dapat dijadwalkan beberapa kali sehari.</p></details>
+              {newSchedule.schedule_type === 'once' ? (
+                <div className="form-field"><label htmlFor="schedule-once-date">Tanggal siaran (WIB)</label><input id="schedule-once-date" type="date" required value={newSchedule.once_date || ''} onChange={e => setNewSchedule(previous => ({ ...previous, once_date: e.target.value }))} /></div>
+              ) : (
+                <>
+                  {parseScheduleTimes(newSchedule.time_str).length > 1 && <div className="extra-times" aria-label="Waktu tambahan">{parseScheduleTimes(newSchedule.time_str).slice(1).map(time => <span key={time}>{time}<button type="button" onClick={() => handleRemoveTime(time)} className="icon-dismiss" aria-label={'Hapus waktu ' + time}><X size={12} /></button></span>)}</div>}
+                  <details className="form-disclosure"><summary>Tambah waktu lain</summary><div className="add-time-row"><label htmlFor="schedule-extra-time" className="sr-only">Waktu tambahan</label><input id="schedule-extra-time" type="time" value={scheduleTimeInput} onChange={e => setScheduleTimeInput(e.target.value)} /><button type="button" onClick={handleAddTime}>Tambahkan waktu</button></div><p className="field-hint">Audio dan tujuan yang sama dapat dijadwalkan beberapa kali sehari.</p></details>
+                </>
+              )}
             </fieldset>
             <fieldset className="form-section">
               <legend>Tujuan siaran</legend>

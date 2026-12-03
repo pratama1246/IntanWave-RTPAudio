@@ -9,11 +9,15 @@ CODECS = {
 DEFAULT_CODEC = "g722"
 
 
-def rtp_output_args(codec: str, endpoints: list[str], ssrc: int) -> list[str]:
+def rtp_output_args(codec: str, endpoints: list[str], ssrc: int, prewarm_ms: int = 0) -> list[str]:
     profile = CODECS[codec]
+    audio_filter = f"aresample={profile['rate']}:async=1,asetnsamples=n={profile['samples']}"
+    if prewarm_ms:
+        # Pace the padded output, including the initial silence.
+        audio_filter = f"adelay={prewarm_ms}:all=1,{audio_filter},arealtime"
     args = [
         "-map", "0:a",
-        "-af", f"aresample={profile['rate']}:async=1,asetnsamples=n={profile['samples']}",
+        "-af", audio_filter,
         "-c:a", profile["encoder"], "-ar", str(profile["rate"]), "-ac", "1",
     ]
     if codec == "opus":

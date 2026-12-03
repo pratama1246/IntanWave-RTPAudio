@@ -29,7 +29,9 @@ from app.database import (
 )
 from app.audio_engine import audio_engine, resolve_audio_category
 from app.audio_codecs import CODECS
-from app.scheduler import scheduler, reload_schedules, trigger_schedule_job
+from app.scheduler import (
+    JAKARTA_TZ, PREWARM_OFFSET, once_fire_time, reload_schedules, scheduler, trigger_schedule_job,
+)
 from app.ping_service import ping_ip, scan_all_speakers_parallel, ping_monitor
 
 FRONTEND_DIST = Path(os.getenv("FRONTEND_DIST", str(BASE_DIR.parent / "frontend" / "dist")))
@@ -690,6 +692,7 @@ class ScheduleCreate(BaseModel):
     audio_file_id: int
     schedule_type: str = "daily"
     time_str: str
+    once_date: Optional[str] = None
     days_of_week: Optional[str] = "mon,tue,wed,thu,fri"
     interval_hours: Optional[int] = 2
     target_multicast: bool = True
@@ -732,16 +735,29 @@ def normalize_time_str(time_str: str) -> str:
         return "08:00"
     return ", ".join(sorted(list(times)))
 
+def validate_once_date(once_date: Optional[str], time_str: str) -> str:
+    try:
+        if not once_date:
+            raise ValueError
+        fire_time = once_fire_time(once_date, time_str)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Sekali siar membutuhkan satu tanggal dan satu jam WIB.")
+    if fire_time - PREWARM_OFFSET <= datetime.now(JAKARTA_TZ):
+        raise HTTPException(status_code=422, detail="Pilih waktu Sekali siar yang masih akan datang.")
+    return fire_time.date().isoformat()
+
+
 @app.post("/api/schedules")
 async def create_schedule(s: ScheduleCreate):
     t_group = (s.target_group or s.target_zone or "").strip()
     norm_time = normalize_time_str(s.time_str)
+    once_date = validate_once_date(s.once_date, norm_time) if s.schedule_type == "once" else None
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute("""
-            INSERT INTO schedules (name, audio_file_id, schedule_type, time_str, days_of_week, interval_hours, target_multicast, target_local, target_mode, target_group, target_zone, target_speaker_id, target_speakers, enabled)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (s.name, s.audio_file_id, s.schedule_type, norm_time, s.days_of_week, s.interval_hours, int(s.target_multicast), int(s.target_local), s.target_mode or "all", t_group, t_group, s.target_speaker_id or 0, s.target_speakers or "", int(s.enabled)))
+            INSERT INTO schedules (name, audio_file_id, schedule_type, time_str, once_date, days_of_week, interval_hours, target_multicast, target_local, target_mode, target_group, target_zone, target_speaker_id, target_speakers, enabled)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, (s.name, s.audio_file_id, s.schedule_type, norm_time, once_date, s.days_of_week, s.interval_hours, int(s.target_multicast), int(s.target_local), s.target_mode or "all", t_group, t_group, s.target_speaker_id or 0, s.target_speakers or "", int(s.enabled)))
         conn.commit()
 
     reload_schedules()
@@ -753,14 +769,15 @@ async def create_schedule(s: ScheduleCreate):
 async def update_schedule(schedule_id: int, s: ScheduleCreate):
     t_group = (s.target_group or s.target_zone or "").strip()
     norm_time = normalize_time_str(s.time_str)
+    once_date = validate_once_date(s.once_date, norm_time) if s.schedule_type == "once" else None
     with get_db() as conn:
         conn.execute("""
             UPDATE schedules 
-            SET name = ?, audio_file_id = ?, schedule_type = ?, time_str = ?, 
+            SET name = ?, audio_file_id = ?, schedule_type = ?, time_str = ?, once_date = ?,
                 days_of_week = ?, interval_hours = ?, target_multicast = ?, target_local = ?,
                 target_mode = ?, target_group = ?, target_zone = ?, target_speaker_id = ?, target_speakers = ?
             WHERE id = ?
-        """, (s.name, s.audio_file_id, s.schedule_type, norm_time, s.days_of_week, s.interval_hours, int(s.target_multicast), int(s.target_local), s.target_mode or "all", t_group, t_group, s.target_speaker_id or 0, s.target_speakers or "", schedule_id))
+        """, (s.name, s.audio_file_id, s.schedule_type, norm_time, once_date, s.days_of_week, s.interval_hours, int(s.target_multicast), int(s.target_local), s.target_mode or "all", t_group, t_group, s.target_speaker_id or 0, s.target_speakers or "", schedule_id))
         conn.commit()
 
     reload_schedules()
@@ -771,11 +788,13 @@ async def update_schedule(schedule_id: int, s: ScheduleCreate):
 @app.patch("/api/schedules/{schedule_id}/toggle")
 async def toggle_schedule(schedule_id: int):
     with get_db() as conn:
-        row = conn.execute("SELECT enabled, name FROM schedules WHERE id = ?", (schedule_id,)).fetchone()
+        row = conn.execute("SELECT enabled, name, schedule_type, once_date, time_str FROM schedules WHERE id = ?", (schedule_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Jadwal tidak ditemukan")
 
         new_val = 0 if row["enabled"] else 1
+        if new_val and row["schedule_type"] == "once":
+            validate_once_date(row["once_date"], row["time_str"])
         conn.execute("UPDATE schedules SET enabled = ? WHERE id = ?", (new_val, schedule_id))
         conn.commit()
 

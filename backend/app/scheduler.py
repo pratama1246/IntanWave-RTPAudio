@@ -1,8 +1,11 @@
 import logging
 import zoneinfo
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.base import BaseTrigger
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from app.database import get_db, log_event, get_settings, parse_groups
 from app.config import DEFAULT_MULTICAST_IP, DEFAULT_MULTICAST_PORT, AUDIO_DIR
@@ -11,12 +14,29 @@ from app.audio_engine import audio_engine
 logger = logging.getLogger("pa_scheduler")
 JAKARTA_TZ = zoneinfo.ZoneInfo("Asia/Jakarta")
 scheduler = AsyncIOScheduler(timezone=JAKARTA_TZ)
+PREWARM_MS = 1000
+PREWARM_OFFSET = timedelta(milliseconds=PREWARM_MS)
 
-def trigger_schedule_job(schedule_id: int, force: bool = False):
+
+class PrewarmTrigger(BaseTrigger):
+    def __init__(self, trigger: BaseTrigger):
+        self.trigger = trigger
+
+    def get_next_fire_time(self, previous_fire_time, now):
+        previous = previous_fire_time + PREWARM_OFFSET if previous_fire_time is not None else None
+        fire_time = self.trigger.get_next_fire_time(previous, now + PREWARM_OFFSET)
+        return fire_time - PREWARM_OFFSET if fire_time is not None else None
+
+
+def once_fire_time(once_date: str, time_str: str) -> datetime:
+    return datetime.combine(date.fromisoformat(once_date), time.fromisoformat(time_str), JAKARTA_TZ)
+
+
+def trigger_schedule_job(schedule_id: int, force: bool = False, once_at: datetime | None = None):
     """Fungsi yang dipanggil saat alarm scheduler jatuh tempo atau dipicu manual."""
     with get_db() as conn:
         query = """
-            SELECT s.*, a.file_path, a.display_name, a.filename, a.category 
+            SELECT s.*, a.file_path, a.display_name, a.filename, a.category, a.duration AS audio_duration
             FROM schedules s
             JOIN audio_files a ON s.audio_file_id = a.id
             WHERE s.id = ?
@@ -24,6 +44,21 @@ def trigger_schedule_job(schedule_id: int, force: bool = False):
         if not force:
             query += " AND s.enabled = 1"
         row = conn.execute(query, (schedule_id,)).fetchone()
+        if row and not force and (row["schedule_type"] == "once" or once_at is not None):
+            if (
+                row["schedule_type"] != "once" or not row["once_date"]
+                or once_fire_time(row["once_date"], row["time_str"]) != once_at
+            ):
+                return
+            # Consume the occurrence before dispatch so reloads cannot play it twice.
+            claimed = conn.execute("""
+                UPDATE schedules SET enabled = 0
+                WHERE id = ? AND enabled = 1 AND schedule_type = 'once'
+                  AND once_date = ? AND time_str = ?
+            """, (schedule_id, row["once_date"], row["time_str"])).rowcount
+            conn.commit()
+            if not claimed:
+                return
 
     if not row:
         return
@@ -117,7 +152,9 @@ def trigger_schedule_job(schedule_id: int, force: bool = False):
             target_endpoints=target_endpoints,
             target_desc=target_desc,
             category=cat,
-            is_manual=False
+            is_manual=False,
+            prewarm_ms=0 if force else PREWARM_MS,
+            audio_duration=None if force else (row["audio_duration"] or 0.0),
         )
     except Exception as e:
         log_event("SCHEDULE_ERROR", f"Gagal mengeksekusi jadwal '{row['name']}': {e}", level="ERROR")
@@ -134,6 +171,23 @@ def reload_schedules():
     total_jobs = 0
     for s in schedules:
         stype = s["schedule_type"]
+
+        if stype == "once":
+            if not s["once_date"]:
+                continue
+            once_at = once_fire_time(s["once_date"], s["time_str"])
+            run_date = once_at - PREWARM_OFFSET
+            if run_date < datetime.now(JAKARTA_TZ):
+                continue
+            scheduler.add_job(
+                trigger_schedule_job,
+                trigger=DateTrigger(run_date=run_date),
+                args=[s["id"], False, once_at],
+                id=f"schedule_{s['id']}_once",
+                replace_existing=True,
+            )
+            total_jobs += 1
+            continue
         
         # Mode interval tidak memerlukan multi-jam
         if stype == "interval":
@@ -141,7 +195,7 @@ def reload_schedules():
             trigger = IntervalTrigger(hours=hours, timezone=JAKARTA_TZ)
             scheduler.add_job(
                 trigger_schedule_job,
-                trigger=trigger,
+                trigger=PrewarmTrigger(trigger),
                 args=[s["id"]],
                 id=f"schedule_{s['id']}_interval",
                 replace_existing=True
@@ -170,13 +224,11 @@ def reload_schedules():
                 dow = s["days_of_week"] if "days_of_week" in s.keys() and s["days_of_week"] else None
                 days = dow.strip() if dow and dow.strip() else ("mon-fri" if stype == "weekdays" else "*")
                 trigger = CronTrigger(day_of_week=days, hour=hour, minute=minute, timezone=JAKARTA_TZ)
-            elif stype == "once":
-                trigger = CronTrigger(hour=hour, minute=minute, timezone=JAKARTA_TZ)
 
             if trigger:
                 scheduler.add_job(
                     trigger_schedule_job,
-                    trigger=trigger,
+                    trigger=PrewarmTrigger(trigger),
                     args=[s["id"]],
                     id=job_id,
                     replace_existing=True

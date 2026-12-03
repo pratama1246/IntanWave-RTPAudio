@@ -91,6 +91,7 @@ def init_db():
                 audio_file_id INTEGER NOT NULL,
                 schedule_type TEXT NOT NULL DEFAULT 'daily', -- daily, weekdays, interval, once
                 time_str TEXT NOT NULL,                      -- HH:MM format
+                once_date TEXT,
                 days_of_week TEXT DEFAULT 'mon,tue,wed,thu,fri',
                 interval_hours INTEGER DEFAULT 2,
                 target_multicast INTEGER DEFAULT 1,
@@ -188,6 +189,9 @@ def init_db():
 
         # Migrations for schedules table
         sched_cols = [c[1] for c in cursor.execute("PRAGMA table_info(schedules)").fetchall()]
+        if "once_date" not in sched_cols:
+            cursor.execute("ALTER TABLE schedules ADD COLUMN once_date TEXT")
+            cursor.execute("UPDATE schedules SET enabled = 0 WHERE schedule_type = 'once'")
         if "target_mode" not in sched_cols:
             cursor.execute("ALTER TABLE schedules ADD COLUMN target_mode TEXT DEFAULT 'all'")
         if "target_zone" not in sched_cols:
