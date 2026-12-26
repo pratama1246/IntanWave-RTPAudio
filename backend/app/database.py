@@ -5,8 +5,8 @@ from datetime import datetime
 from typing import List, Optional, Dict, Any
 from app.config import DB_PATH
 
-def parse_groups(val: Any) -> List[str]:
-    """Helper konversi string/list/json ke List[str] nama group yang unik dan bersih."""
+def _parse_legacy_groups(val: Any) -> List[str]:
+    """Helper konversi string/list/json ke List[str] nama group lama untuk migrasi jadwal."""
     if not val:
         return []
     items = []
@@ -105,14 +105,14 @@ def init_db():
             )
         """)
 
-        # Speakers Table (Clean & Minimal: Name, IP, Port, Zone, Status & Telemetry)
+        # Speakers Table (Clean & Minimal: Name, IP, Port, Status & Telemetry)
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS speakers (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
                 ip_address TEXT NOT NULL UNIQUE,
                 port INTEGER DEFAULT 5004,
-                zone TEXT DEFAULT 'Dermaga',
+                zone TEXT DEFAULT '',
                 status TEXT DEFAULT 'unknown',      -- 'online', 'offline', 'unknown'
                 latency_ms INTEGER DEFAULT 0,
                 last_online TIMESTAMP,
@@ -120,38 +120,6 @@ def init_db():
                 enabled INTEGER DEFAULT 1,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
-        """)
-
-        # Zones Table (Legacy Support)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS zones (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE,
-                description TEXT DEFAULT '',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
-        # Groups Table (Multi-group support)
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS groups (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL UNIQUE,
-                description TEXT DEFAULT '',
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
-        # Sync existing zones from speakers
-        cursor.execute("""
-            INSERT OR IGNORE INTO zones (name)
-            SELECT DISTINCT zone FROM speakers WHERE zone IS NOT NULL AND TRIM(zone) != ''
-        """)
-
-        # Sync existing zones into groups
-        cursor.execute("""
-            INSERT OR IGNORE INTO groups (name, description, created_at)
-            SELECT name, description, created_at FROM zones
         """)
 
         # Settings
@@ -226,15 +194,71 @@ def init_db():
         cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_speakers_node_id ON speakers(node_id) WHERE node_id IS NOT NULL")
         cursor.execute("DELETE FROM speakers WHERE device_type = 'node' OR node_id IS NOT NULL OR ip_address LIKE 'pending-%'")
 
-        sp_rows = cursor.execute("SELECT id, zone, groups FROM speakers").fetchall()
-        for sp in sp_rows:
-            curr_grps = parse_groups(sp["groups"])
-            if not curr_grps and sp["zone"] and sp["zone"].strip():
-                new_grps = [sp["zone"].strip()]
-                cursor.execute(
-                    "UPDATE speakers SET groups = ? WHERE id = ?",
-                    (json.dumps(new_grps), sp["id"])
+        # Idempotent migration: convert legacy group/zone/hybrid schedules to target_speakers
+        legacy_schedules = cursor.execute("""
+            SELECT id, name, target_mode, target_group, target_zone, target_speaker_id, target_speakers
+            FROM schedules
+            WHERE COALESCE(TRIM(target_group), '') != ''
+               OR COALESCE(TRIM(target_zone), '') != ''
+               OR target_mode IN ('group', 'zone', 'hybrid')
+        """).fetchall()
+        if legacy_schedules:
+            speaker_rows = cursor.execute(
+                "SELECT id, zone, groups FROM speakers WHERE enabled = 1 AND ip_address NOT LIKE 'pending-%'"
+            ).fetchall()
+            speaker_group_map = []
+            for sp in speaker_rows:
+                sp_groups = [g.lower() for g in _parse_legacy_groups(sp["groups"] or sp["zone"])]
+                if sp["zone"] and sp["zone"].strip().lower() not in sp_groups:
+                    sp_groups.append(sp["zone"].strip().lower())
+                speaker_group_map.append((sp["id"], sp_groups))
+
+            migrated_count = 0
+            for sched in legacy_schedules:
+                legacy_groups = []
+                legacy_groups.extend(_parse_legacy_groups(sched["target_group"]))
+                legacy_groups.extend(_parse_legacy_groups(sched["target_zone"]))
+                legacy_groups_lower = {g.lower() for g in legacy_groups}
+
+                existing_ids = []
+                if sched["target_speaker_id"]:
+                    try:
+                        existing_ids.append(int(sched["target_speaker_id"]))
+                    except (TypeError, ValueError):
+                        pass
+                if sched["target_speakers"]:
+                    for raw_id in str(sched["target_speakers"]).split(","):
+                        s_id = raw_id.strip()
+                        if s_id.isdigit():
+                            existing_ids.append(int(s_id))
+
+                matched_ids = [
+                    sp_id for sp_id, sp_groups in speaker_group_map
+                    if any(lg in sp_groups for lg in legacy_groups_lower)
+                ]
+                merged_ids = list(dict.fromkeys(matched_ids + existing_ids))
+                target_speakers_str = ", ".join(str(i) for i in merged_ids)
+                primary_speaker_id = merged_ids[0] if merged_ids else 0
+
+                cursor.execute("""
+                    UPDATE schedules
+                    SET target_mode = 'speaker',
+                        target_speakers = ?,
+                        target_speaker_id = ?,
+                        target_group = '',
+                        target_zone = ''
+                    WHERE id = ?
+                """, (target_speakers_str, primary_speaker_id, sched["id"]))
+                migrated_count += 1
+
+            cursor.execute(
+                "INSERT INTO logs (level, event, details) VALUES (?, ?, ?)",
+                (
+                    "INFO",
+                    "SCHEDULE_MIGRATED",
+                    f"Migrasi otomatis {migrated_count} jadwal lama dari target group/zone ke daftar speaker spesifik."
                 )
+            )
 
         # Ensure siren / ews files are tagged as 'darurat'
         cursor.execute("""
@@ -304,74 +328,37 @@ def update_settings(settings_dict: Dict[str, str]):
 def get_all_speakers() -> List[Dict[str, Any]]:
     with get_db() as conn:
         rows = conn.execute("SELECT * FROM speakers ORDER BY name ASC").fetchall()
-        result = []
-        for r in rows:
-            d = dict(r)
-            d["groups"] = parse_groups(d.get("groups") or d.get("zone"))
-            d["zone"] = d["groups"][0] if d["groups"] else (d.get("zone") or "")
-            result.append(d)
-        return result
+        return [dict(r) for r in rows]
 
 def get_speaker_by_id(speaker_id: int) -> Optional[Dict[str, Any]]:
     with get_db() as conn:
         row = conn.execute("SELECT * FROM speakers WHERE id = ?", (speaker_id,)).fetchone()
-        if not row:
-            return None
-        d = dict(row)
-        d["groups"] = parse_groups(d.get("groups") or d.get("zone"))
-        d["zone"] = d["groups"][0] if d["groups"] else (d.get("zone") or "")
-        return d
+        return dict(row) if row else None
 
-def create_speaker(
-    name: str, 
-    ip_address: str, 
-    port: int = 5004, 
-    groups: Any = None, 
-    zone: str = "Kantor"
-) -> int:
-    grp_list = parse_groups(groups) if groups is not None else parse_groups(zone)
-    if not grp_list:
-        grp_list = ["Kantor"]
-    primary_group = grp_list[0]
-    grp_json = json.dumps(grp_list)
-
+def create_speaker(name: str, ip_address: str, port: int = 5004) -> int:
     with get_db() as conn:
         cursor = conn.cursor()
-        for g in grp_list:
-            cursor.execute("INSERT OR IGNORE INTO groups (name) VALUES (?)", (g,))
-            cursor.execute("INSERT OR IGNORE INTO zones (name) VALUES (?)", (g,))
         cursor.execute("""
-            INSERT INTO speakers (name, ip_address, port, zone, groups, status)
-            VALUES (?, ?, ?, ?, ?, 'unknown')
-        """, (name, ip_address, port, primary_group, grp_json))
+            INSERT INTO speakers (name, ip_address, port, status)
+            VALUES (?, ?, ?, 'unknown')
+        """, (name, ip_address, port))
         conn.commit()
         return cursor.lastrowid
 
 def update_speaker(
-    speaker_id: int, 
-    name: str, 
-    ip_address: str, 
-    port: int, 
-    groups: Any = None, 
-    zone: str = "Kantor", 
+    speaker_id: int,
+    name: str,
+    ip_address: str,
+    port: int,
     enabled: int = 1
 ):
-    grp_list = parse_groups(groups) if groups is not None else parse_groups(zone)
-    if not grp_list:
-        grp_list = ["Kantor"]
-    primary_group = grp_list[0]
-    grp_json = json.dumps(grp_list)
-
     with get_db() as conn:
         cursor = conn.cursor()
-        for g in grp_list:
-            cursor.execute("INSERT OR IGNORE INTO groups (name) VALUES (?)", (g,))
-            cursor.execute("INSERT OR IGNORE INTO zones (name) VALUES (?)", (g,))
         cursor.execute("""
             UPDATE speakers 
-            SET name = ?, ip_address = ?, port = ?, zone = ?, groups = ?, enabled = ?
+            SET name = ?, ip_address = ?, port = ?, enabled = ?
             WHERE id = ?
-        """, (name, ip_address, port, primary_group, grp_json, enabled, speaker_id))
+        """, (name, ip_address, port, enabled, speaker_id))
         conn.commit()
 
 def delete_speaker(speaker_id: int):
@@ -395,95 +382,3 @@ def update_speaker_status(speaker_id: int, status: str, latency_ms: int = 0):
                 WHERE id = ?
             """, (status, now, speaker_id))
         conn.commit()
-
-# --- GROUPS & ZONES CRUD ---
-def get_all_groups() -> List[Dict[str, Any]]:
-    with get_db() as conn:
-        groups_rows = conn.execute("SELECT id, name, description, created_at FROM groups ORDER BY name ASC").fetchall()
-        speakers_rows = conn.execute("SELECT id, groups, zone FROM speakers WHERE enabled = 1 AND ip_address NOT LIKE 'pending-%'").fetchall()
-        
-        counts = {}
-        for sp in speakers_rows:
-            sp_groups = parse_groups(sp["groups"] or sp["zone"])
-            for g in sp_groups:
-                counts[g] = counts.get(g, 0) + 1
-
-        result = []
-        for gr in groups_rows:
-            d = dict(gr)
-            d["speaker_count"] = counts.get(d["name"], 0)
-            result.append(d)
-        return result
-
-def create_group(name: str, description: str = "") -> int:
-    name = name.strip()
-    if not name:
-        raise ValueError("Nama group tidak boleh kosong")
-    with get_db() as conn:
-        cursor = conn.cursor()
-        cursor.execute("INSERT INTO groups (name, description) VALUES (?, ?)", (name, description or ""))
-        cursor.execute("INSERT OR IGNORE INTO zones (name, description) VALUES (?, ?)", (name, description or ""))
-        conn.commit()
-        return cursor.lastrowid
-
-def update_group(old_name: str, new_name: str, description: Optional[str] = None):
-    old_name = old_name.strip()
-    new_name = new_name.strip()
-    if not new_name:
-        raise ValueError("Nama group baru tidak boleh kosong")
-    with get_db() as conn:
-        if description is not None:
-            conn.execute("UPDATE groups SET name = ?, description = ? WHERE name = ?", (new_name, description, old_name))
-            conn.execute("UPDATE zones SET name = ?, description = ? WHERE name = ?", (new_name, description, old_name))
-        else:
-            conn.execute("UPDATE groups SET name = ? WHERE name = ?", (new_name, old_name))
-            conn.execute("UPDATE zones SET name = ? WHERE name = ?", (new_name, old_name))
-
-        # Update speakers who have this group in their groups list
-        speakers = conn.execute("SELECT id, groups, zone FROM speakers").fetchall()
-        for sp in speakers:
-            sp_groups = parse_groups(sp["groups"] or sp["zone"])
-            if old_name in sp_groups:
-                updated_groups = [new_name if g == old_name else g for g in sp_groups]
-                seen = set()
-                deduped = [x for x in updated_groups if not (x in seen or seen.add(x))]
-                conn.execute(
-                    "UPDATE speakers SET groups = ?, zone = ? WHERE id = ?",
-                    (json.dumps(deduped), deduped[0] if deduped else "", sp["id"])
-                )
-
-        conn.execute("UPDATE schedules SET target_group = ? WHERE target_group = ?", (new_name, old_name))
-        conn.execute("UPDATE schedules SET target_zone = ? WHERE target_zone = ?", (new_name, old_name))
-        conn.commit()
-
-def delete_group(name: str):
-    name = name.strip()
-    with get_db() as conn:
-        cursor = conn.cursor()
-        cursor.execute("DELETE FROM groups WHERE name = ?", (name,))
-        cursor.execute("DELETE FROM zones WHERE name = ?", (name,))
-
-        speakers = cursor.execute("SELECT id, groups, zone FROM speakers").fetchall()
-        for sp in speakers:
-            sp_groups = parse_groups(sp["groups"] or sp["zone"])
-            if name in sp_groups:
-                updated_groups = [g for g in sp_groups if g != name]
-                primary = updated_groups[0] if updated_groups else "Kantor"
-                cursor.execute(
-                    "UPDATE speakers SET groups = ?, zone = ? WHERE id = ?",
-                    (json.dumps(updated_groups), primary, sp["id"])
-                )
-        conn.commit()
-
-# Legacy Zone Aliases (Fully backward-compatible)
-def get_all_zones() -> List[Dict[str, Any]]:
-    return get_all_groups()
-
-def create_zone(name: str, description: str = "") -> int:
-    return create_group(name, description)
-
-def update_zone(old_name: str, new_name: str, description: Optional[str] = None):
-    return update_group(old_name, new_name, description)
-
-def delete_zone(name: str):
-    return delete_group(name)

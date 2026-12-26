@@ -58,12 +58,12 @@ Expected result: `frontend/dist` exists and the backend serves it. The launcher 
 ### Verify a change without broadcasting to physical speakers
 
 1. Inspect `backend/tests/test_audio_codecs.py`; its RTP receivers bind to loopback, not configured hardware.
-2. With the development Python environment active and FFmpeg available, enter `backend` and run `python -m unittest discover -s tests -p test_audio_codecs.py`.
+2. With the development Python environment active and FFmpeg available, enter `backend` and run `python -m unittest discover -s tests -p "test_*.py"` (covering `test_audio_codecs.py`, `test_schedule_playback.py`, and `test_target_migration.py`).
 3. Back at the repository root, run `node frontend/tests/schedule-toggle.test.cjs`.
 4. In `frontend`, run `pnpm run build`.
 5. In an isolated instance, inspect the affected UI flow before any site-approved receiver test.
 
-Expected result: codec packet tests, schedule-toggle checks, and the build pass. These checks do not validate acoustic timing, physical receiver compatibility, or emergency response. They were not executed as part of this README-only revision.
+Expected result: codec packet tests, playback queue tests, legacy target-migration tests, schedule-toggle checks, and the build pass. These checks do not validate acoustic timing, physical receiver compatibility, or emergency response.
 
 ## Operator procedures
 
@@ -71,7 +71,7 @@ Expected result: codec packet tests, schedule-toggle checks, and the build pass.
 
 Coordinate all audible tests with the site operator. Changing a speaker test or announcement target can transmit audio immediately.
 
-1. In the management console, inspect the intended speaker/group and its destination address/port.
+1. In the management console, inspect the intended speaker(s) and their destination address/port.
 2. Under **Pengaturan Sistem → Codec siaran RTP**, select the codec supported by the test receiver.
 3. In that receiver's administration console, configure the matching RTP address, port, payload, and codec according to its vendor documentation and site policy.
 4. In the application, send one approved non-emergency test recording to the isolated test destination.
@@ -88,6 +88,8 @@ Expected result: only the intended receiver plays the recording and stops as dir
 5. Check relevant audit events in the console or `/api/logs`.
 
 Expected result: the service is healthy, the intended schedule is enabled, and no unexplained playback/queue errors are present. A correct timezone does not prove NTP synchronization or exact-second delivery; host time synchronization belongs to host administration.
+
+Targeting supports either **all speakers** (`target_mode: all`) or **one or more selected speakers** (`target_mode: speaker`). On startup, any legacy group/zone/hybrid schedules found in an existing database are automatically migrated to `target_speakers` and recorded under the `SCHEDULE_MIGRATED` audit event; legacy tables and columns are left intact rather than dropped. Legacy group/zone schedules with no matching enabled speakers are kept in `speaker` mode with an empty target list so they cancel with a `SCHEDULE_WARNING` instead of broadcasting to all speakers.
 
 ### Stop playback and back up the installation
 
@@ -176,7 +178,7 @@ backend/app/audio_codecs.py  Codec profiles and RTP command arguments
 backend/app/scheduler.py     Asia/Jakarta schedule execution
 backend/app/database.py      SQLite schema/settings/audit access
 backend/app/config.py        Paths and environment defaults
-backend/tests/              Backend checks, including loopback codec tests
+backend/tests/              Codec, playback queue, and target-migration tests
 frontend/                   React source, pnpm lockfile and build
 docker-compose.yml          Linux host networking, mounts and resource cap
 run_server.py               Server launcher on all interfaces

@@ -8,7 +8,7 @@ import {
   Siren, HardHat, Copy, History, X, Search,
   Check,
   Headphones,
-  Layers, Edit2, ArrowRight, Users
+  Edit2, ArrowRight
 } from 'lucide-react';
 
 const DAYS_CONFIG = [
@@ -146,13 +146,11 @@ function CustomDropdown({
   );
 }
 
-// REUSABLE MULTI-TARGET SELECTOR (BISA CENTANG GROUP + SPEAKER SEKALIGUS)
+// REUSABLE MULTI-TARGET SELECTOR (BISA CENTANG SATU ATAU BEBERAPA SPEAKER)
 function MultiTargetSelector({
-  selectedGroups = [], // string[]
   selectedSpeakerIds = [], // number[]
-  onChange, // ({ targetMode, selectedGroups, selectedSpeakerIds }) => void
+  onChange, // ({ targetMode, selectedSpeakerIds }) => void
   speakers = [],
-  groupsList = [],
   variant = 'light', // 'dark' | 'light'
   size = 'sm',
   className = '',
@@ -187,94 +185,45 @@ function MultiTargetSelector({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isOpen]);
 
-  // Active groups with speakers
-  const activeGroupsWithSpeakers = useMemo(() => {
-    return groupsList.filter(g =>
-      speakers.some(s => {
-        const sGrps = (s.groups && Array.isArray(s.groups) ? s.groups : [s.zone || '']).map(x => String(x).toLowerCase());
-        return sGrps.includes(g.toLowerCase());
-      })
-    );
-  }, [groupsList, speakers]);
-
-  // Online count
-
-
   // Filtered speakers by search term
   const filteredSpeakers = useMemo(() => {
     if (!speakerSearch.trim()) return speakers;
     const q = speakerSearch.toLowerCase();
     return speakers.filter(s =>
       (s.name && s.name.toLowerCase().includes(q)) ||
-      (s.ip_address && s.ip_address.includes(q)) ||
-      (s.zone && s.zone.toLowerCase().includes(q))
+      (s.ip_address && s.ip_address.includes(q))
     );
   }, [speakers, speakerSearch]);
 
-  const isAllSelected = selectedGroups.length === 0 && selectedSpeakerIds.length === 0;
+  const isAllSelected = selectedSpeakerIds.length === 0;
 
   // Dynamic summary label on trigger button
   const summaryLabel = useMemo(() => {
     if (isAllSelected) {
       return `Semua Speaker (${speakers.length} spk)`;
     }
-    if (selectedGroups.length > 0 && selectedSpeakerIds.length > 0) {
-      if (selectedGroups.length === 1 && selectedSpeakerIds.length === 1) {
-        const spk = speakers.find(s => s.id === selectedSpeakerIds[0]);
-        return `${selectedGroups[0]} + ${spk ? spk.name : '1 Spk'}`;
-      }
-      return `${selectedGroups.length} Group + ${selectedSpeakerIds.length} Spk`;
+    if (selectedSpeakerIds.length === 1) {
+      const sp = speakers.find(s => s.id === selectedSpeakerIds[0]);
+      return sp ? `Speaker: ${sp.name}` : `1 Speaker Terpilih`;
     }
-    if (selectedGroups.length > 0) {
-      if (selectedGroups.length === 1) return `Group: ${selectedGroups[0]}`;
-      if (selectedGroups.length === 2) return `${selectedGroups[0]} + ${selectedGroups[1]}`;
-      return `${selectedGroups.length} Group Terpilih`;
+    if (selectedSpeakerIds.length === 2) {
+      const sp1 = speakers.find(s => s.id === selectedSpeakerIds[0]);
+      const sp2 = speakers.find(s => s.id === selectedSpeakerIds[1]);
+      return `${sp1?.name || 'Spk 1'} + ${sp2?.name || 'Spk 2'}`;
     }
-    if (selectedSpeakerIds.length > 0) {
-      if (selectedSpeakerIds.length === 1) {
-        const sp = speakers.find(s => s.id === selectedSpeakerIds[0]);
-        return sp ? `Speaker: ${sp.name}` : `1 Speaker Terpilih`;
-      }
-      if (selectedSpeakerIds.length === 2) {
-        const sp1 = speakers.find(s => s.id === selectedSpeakerIds[0]);
-        const sp2 = speakers.find(s => s.id === selectedSpeakerIds[1]);
-        return `${sp1?.name || 'Spk 1'} + ${sp2?.name || 'Spk 2'}`;
-      }
+    if (selectedSpeakerIds.length > 2) {
       return `${selectedSpeakerIds.length} Speaker Terpilih`;
     }
     return placeholder;
-  }, [isAllSelected, selectedGroups, selectedSpeakerIds, speakers, placeholder]);
+  }, [isAllSelected, selectedSpeakerIds, speakers, placeholder]);
 
   // Handlers
   const handleSelectAllGlobal = () => {
     onChange({
       targetMode: 'all',
-      selectedGroups: [],
       selectedSpeakerIds: []
     });
   };
-
-  const handleToggleGroup = (groupName) => {
-    const exists = selectedGroups.includes(groupName);
-    const nextGroups = exists
-      ? selectedGroups.filter(g => g !== groupName)
-      : [...selectedGroups, groupName];
-
-    let nextMode = 'all';
-    if (nextGroups.length > 0 && selectedSpeakerIds.length > 0) nextMode = 'hybrid';
-    else if (nextGroups.length > 0) nextMode = 'group';
-    else if (selectedSpeakerIds.length > 0) nextMode = 'speaker';
-
-    onChange({
-      targetMode: nextMode,
-      selectedGroups: nextGroups,
-      selectedSpeakerIds
-    });
-  };
-
-
-
-
 
   const handleToggleSpeaker = (spkId) => {
     const exists = selectedSpeakerIds.includes(spkId);
@@ -282,21 +231,11 @@ function MultiTargetSelector({
       ? selectedSpeakerIds.filter(id => id !== spkId)
       : [...selectedSpeakerIds, spkId];
 
-    let nextMode = 'all';
-    if (selectedGroups.length > 0 && nextIds.length > 0) nextMode = 'hybrid';
-    else if (nextIds.length > 0) nextMode = 'speaker';
-    else if (selectedGroups.length > 0) nextMode = 'group';
-
     onChange({
-      targetMode: nextMode,
-      selectedGroups,
+      targetMode: nextIds.length > 0 ? 'speaker' : 'all',
       selectedSpeakerIds: nextIds
     });
   };
-
-
-
-
 
   const isDark = variant === 'dark';
 
@@ -318,10 +257,6 @@ function MultiTargetSelector({
         <span className="min-w-0 flex-1 flex items-center gap-1.5 overflow-hidden">
           {isAllSelected ? (
             <Radio className="w-3.5 h-3.5 text-blue-500 shrink-0" />
-          ) : selectedGroups.length > 0 && selectedSpeakerIds.length > 0 ? (
-            <Volume2 className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-          ) : selectedGroups.length > 0 ? (
-            <Users className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
           ) : (
             <Volume2 className="w-3.5 h-3.5 text-amber-500 shrink-0" />
           )}
@@ -363,67 +298,13 @@ function MultiTargetSelector({
             </div>
 
             <p className="text-[11px] text-slate-400">
-              Pilih group atau speaker spesifik untuk siaran gabungan, contoh: 1 Group dan 1 Speaker.
+              Pilih satu atau beberapa speaker, atau klik Semua speaker.
             </p>
           </div>
 
           <div className="max-h-72 overflow-y-auto space-y-3.5 pr-1">
-            {/* SEKSI 1: PILIH GROUP */}
+            {/* PILIH SPEAKER SPESIFIK */}
             <div className="space-y-1.5">
-              <div className="target-section-heading flex items-center justify-between text-[11px]">
-                <span className={`font-semibold flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  <Users className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>Grup area • {selectedGroups.length} dipilih</span>
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                {activeGroupsWithSpeakers.length === 0 ? (
-                  <div className="col-span-2 text-center py-2 text-[11px] text-slate-400">
-                    Belum ada grup berisi speaker.
-                  </div>
-                ) : (
-                  activeGroupsWithSpeakers.map((grp) => {
-                    const isChecked = selectedGroups.includes(grp);
-                    const grpSpeakers = speakers.filter(s => {
-                      const sGrps = (s.groups && Array.isArray(s.groups) ? s.groups : [s.zone || '']).map(x => String(x).toLowerCase());
-                      return sGrps.includes(grp.toLowerCase());
-                    });
-
-                    return (
-                      <label
-                        key={grp}
-                        className={`flex items-center justify-between gap-1.5 p-2 rounded-xl text-xs cursor-pointer transition-all border ${
-                          isChecked
-                            ? isDark
-                              ? 'bg-blue-950/40 border-blue-500/40 text-blue-200'
-                              : 'bg-blue-50 border-blue-200 text-blue-900 font-medium'
-                            : isDark
-                              ? 'bg-slate-800/40 border-slate-700/40 text-slate-300 hover:bg-slate-800'
-                              : 'bg-white border-slate-200/80 text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => handleToggleGroup(grp)}
-                            className="rounded border-slate-300 text-blue-600 focus:ring-0 cursor-pointer w-3.5 h-3.5"
-                          />
-                          <span className="truncate">{grp}</span>
-                        </div>
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          {grpSpeakers.length} spk
-                        </span>
-                      </label>
-                    );
-                  })
-                )}
-              </div>
-            </div>
-
-            {/* SEKSI 2: PILIH SPEAKER SPESIFIK */}
-            <div className={`space-y-1.5 pt-2.5 border-t ${isDark ? 'border-slate-800' : 'border-slate-100'}`}>
               <div className="target-section-heading flex items-center justify-between text-[11px]">
                 <span className={`font-semibold flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                   <Volume2 className="w-3.5 h-3.5 text-amber-500" />
@@ -504,10 +385,6 @@ function MultiTargetSelector({
             <span className="text-[11px] text-slate-500 font-medium truncate max-w-[220px]">
               {isAllSelected
                 ? 'Target: Semua Speaker'
-                : selectedGroups.length > 0 && selectedSpeakerIds.length > 0
-                ? `Target: ${selectedGroups.length} Group + ${selectedSpeakerIds.length} Speaker`
-                : selectedGroups.length > 0
-                ? `Target: ${selectedGroups.length} Group`
                 : `Target: ${selectedSpeakerIds.length} Speaker`}
             </span>
             <button
@@ -558,9 +435,7 @@ export default function App() {
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
 
   // Broadcast Target Selection State
-  const [targetMode, setTargetMode] = useState('all'); // 'all', 'group', 'speaker'
-  const [selectedGroup, setSelectedGroup] = useState('');
-  const [selectedGroups, setSelectedGroups] = useState([]);
+  const [targetMode, setTargetMode] = useState('all'); // 'all' | 'speaker'
   const [selectedSpeakerId, setSelectedSpeakerId] = useState(null);
   const [selectedSpeakerIds, setSelectedSpeakerIds] = useState([]);
 
@@ -568,7 +443,6 @@ export default function App() {
   // Monitoring Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all', 'online', 'offline'
-  const [groupFilter, setGroupFilter] = useState('all');
   const [isScanning, setIsScanning] = useState(false);
   const [testingSpeakerId, setTestingSpeakerId] = useState(null);
   const [pingingSpeakerId, setPingingSpeakerId] = useState(null);
@@ -612,13 +486,6 @@ export default function App() {
   const [categoryChangeTarget, setCategoryChangeTarget] = useState(null);
   const [editingDisplayName, setEditingDisplayName] = useState('');
 
-  // Group Management State
-  const [groups, setGroups] = useState([]);
-  const [showGroupModal, setShowGroupModal] = useState(false);
-  const [newGroupName, setNewGroupName] = useState('');
-  const [editingGroupOldName, setEditingGroupOldName] = useState(null);
-  const [editingGroupNewName, setEditingGroupNewName] = useState('');
-
   const [deleteConfirmation, setDeleteConfirmation] = useState(null);
   const deleteConfirmationResolver = useRef(null);
   const requestDelete = (name, description) => new Promise(resolve => {
@@ -633,7 +500,7 @@ export default function App() {
   };
   useEffect(() => () => deleteConfirmationResolver.current?.(false), []);
 
-  const isModalOpen = Boolean(deleteConfirmation || showSpeakerMonitorModal || showAddSchedule || showSettings || showLogsModal || showSpeakerModal || showSirenConfirmModal || playConfirmAudio || categoryChangeTarget || showUploadModal || showGroupModal);
+  const isModalOpen = Boolean(deleteConfirmation || showSpeakerMonitorModal || showAddSchedule || showSettings || showLogsModal || showSpeakerModal || showSirenConfirmModal || playConfirmAudio || categoryChangeTarget || showUploadModal);
 
   useEffect(() => {
     if (!isModalOpen) return;
@@ -651,10 +518,7 @@ export default function App() {
   const [speakerForm, setSpeakerForm] = useState({
     name: '',
     ip_address: '',
-    port: 5004,
-    groups: ['Kantor'],
-    groupsText: 'Kantor',
-    zone: 'Kantor'
+    port: 5004
   });
 
   // Settings State
@@ -675,8 +539,6 @@ export default function App() {
     time_str: '08:00',
     days_of_week: 'mon,tue,wed,thu,fri',
     target_mode: 'all',
-    target_group: '',
-    target_zone: '',
     target_speaker_id: 0,
     target_speakers: '',
     target_multicast: true,
@@ -792,20 +654,18 @@ export default function App() {
   // Fetch initial data
   const fetchData = async () => {
     try {
-      const [resAudio, resSched, resSet, resLogs, resSpeakers, resGroups] = await Promise.all([
+      const [resAudio, resSched, resSet, resLogs, resSpeakers] = await Promise.all([
         fetch('/api/audio').then(r => r.json()),
         fetch('/api/schedules').then(r => r.json()),
         fetch('/api/settings').then(r => r.json()),
         fetch('/api/logs').then(r => r.json()),
-        fetch('/api/speakers').then(r => r.json()),
-        fetch('/api/groups').then(r => r.json()).catch(() => fetch('/api/zones').then(r => r.json()).catch(() => []))
+        fetch('/api/speakers').then(r => r.json())
       ]);
       setAudioList(resAudio || []);
       setSchedules(mergePendingScheduleToggles(resSched || []));
       setSettings(resSet || {});
       setLogs(resLogs || []);
       setSpeakers(resSpeakers || []);
-      setGroups(resGroups || []);
 
       // ponytail: do not overwrite active schedule form audio selection on background poll
       if (resAudio && resAudio.length > 0) {
@@ -813,18 +673,6 @@ export default function App() {
       }
     } catch (err) {
       console.error('Error fetching data:', err);
-    }
-  };
-
-  const fetchGroups = async () => {
-    try {
-      const res = await fetch('/api/groups');
-      if (res.ok) {
-        const data = await res.json();
-        setGroups(data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch groups', err);
     }
   };
 
@@ -871,10 +719,6 @@ export default function App() {
           const data = JSON.parse(event.data);
           if (data.type === 'speakers_update' && Array.isArray(data.speakers)) {
             setSpeakers(data.speakers);
-          } else if (data.type === 'groups_update' && Array.isArray(data.groups)) {
-            setGroups(data.groups);
-          } else if (data.type === 'zones_update' && Array.isArray(data.zones)) {
-            setGroups(data.zones);
           } else if (data.type === 'audio_update' && Array.isArray(data.audio_list)) {
             setAudioList(data.audio_list);
           } else if (data.type === 'schedules_update' && Array.isArray(data.schedules)) {
@@ -944,25 +788,6 @@ export default function App() {
     setPreviewingId(null);
   };
 
-  // Helper ambil daftar groups dari speaker
-  const getSpeakerGroups = (s) => {
-    if (!s) return [];
-    if (Array.isArray(s.groups) && s.groups.length > 0) return s.groups;
-    if (s.zone) return [s.zone];
-    return ['Kantor'];
-  };
-
-  // Unique Groups list from groups table and speakers
-  const groupsList = useMemo(() => {
-    const set = new Set();
-    groups.forEach(g => g && g.name && set.add(g.name.trim()));
-    speakers.forEach(s => {
-      const grps = getSpeakerGroups(s);
-      grps.forEach(g => g && set.add(g.trim()));
-    });
-    return Array.from(set).filter(Boolean);
-  }, [groups, speakers]);
-
   // Audio list filtered by category
   const filteredAudioList = useMemo(() => {
     if (audioCategoryFilter === 'all') return audioList;
@@ -983,39 +808,23 @@ export default function App() {
   const filteredSpeakers = useMemo(() => {
     return speakers.filter(s => {
       const q = searchQuery.toLowerCase().trim();
-      const sGroups = getSpeakerGroups(s);
       const matchesSearch = !q ||
         s.name.toLowerCase().includes(q) ||
-        s.ip_address.toLowerCase().includes(q) ||
-        sGroups.some(g => g.toLowerCase().includes(q));
+        s.ip_address.toLowerCase().includes(q);
 
       const matchesStatus =
         statusFilter === 'all' ||
         (statusFilter === 'online' && s.status === 'online') ||
         (statusFilter === 'offline' && s.status !== 'online');
 
-      const matchesGroup =
-        groupFilter === 'all' || sGroups.includes(groupFilter);
-
-      return matchesSearch && matchesStatus && matchesGroup;
+      return matchesSearch && matchesStatus;
     });
-  }, [speakers, searchQuery, statusFilter, groupFilter]);
+  }, [speakers, searchQuery, statusFilter]);
 
   // Target summary calculation for Broadcast
   const targetSummaryText = useMemo(() => {
     if (targetMode === 'all') {
       return `Semua Speaker (${speakers.length} terdaftar • ${onlineCount} online)`;
-    }
-    if (targetMode === 'hybrid') {
-      const grpPart = selectedGroups.length > 0 ? selectedGroups.join(', ') : '';
-      const spkPart = selectedSpeakerIds.length > 0 ? `${selectedSpeakerIds.length} Spk` : '';
-      return [grpPart, spkPart].filter(Boolean).join(' + ') || 'Semua Speaker';
-    }
-    if (targetMode === 'group' || targetMode === 'zone') {
-      const grp = selectedGroups[0] || selectedGroup;
-      const grpSpeakers = speakers.filter(s => getSpeakerGroups(s).includes(grp));
-      const onCount = grpSpeakers.filter(s => s.status === 'online').length;
-      return `Group: ${selectedGroups.length > 1 ? selectedGroups.join(', ') : grp} (${grpSpeakers.length} speaker • ${onCount} online)`;
     }
     if (targetMode === 'speaker') {
       if (selectedSpeakerIds.length > 1) {
@@ -1028,7 +837,7 @@ export default function App() {
       }
     }
     return 'Semua Speaker';
-  }, [targetMode, selectedGroup, selectedGroups, selectedSpeakerId, selectedSpeakerIds, speakers, onlineCount]);
+  }, [targetMode, selectedSpeakerId, selectedSpeakerIds, speakers, onlineCount]);
 
   // Calculate Next Upcoming Alarm based on schedule_type and days_of_week
   const getNextScheduleInfo = () => {
@@ -1128,27 +937,16 @@ export default function App() {
 
   const nextSchedule = getNextScheduleInfo();
 
-  // Helper build target payload for server broadcast (Hybrid support)
+  // Helper build target payload for server broadcast
   const buildTargetPayload = () => {
-    const hasGroups = selectedGroups && selectedGroups.length > 0;
-    const hasSpeakers = selectedSpeakerIds && selectedSpeakerIds.length > 0;
-
-    if (!hasGroups && !hasSpeakers) {
+    if (!selectedSpeakerIds || selectedSpeakerIds.length === 0) {
       return { target_mode: 'all' };
     }
 
-    let mode = 'all';
-    if (hasGroups && hasSpeakers) mode = 'hybrid';
-    else if (hasGroups) mode = 'group';
-    else if (hasSpeakers) mode = 'speaker';
-
     return {
-      target_mode: mode,
-      target_groups: selectedGroups || [],
-      target_group: (selectedGroups || []).join(', '),
-      target_zone: (selectedGroups || []).join(', '),
-      speaker_ids: selectedSpeakerIds || [],
-      speaker_id: (selectedSpeakerIds && selectedSpeakerIds[0]) ? selectedSpeakerIds[0] : null
+      target_mode: 'speaker',
+      speaker_ids: selectedSpeakerIds,
+      speaker_id: selectedSpeakerIds[0] || null
     };
   };
 
@@ -1321,14 +1119,10 @@ export default function App() {
   // Open Add Speaker Modal
   const handleOpenAddSpeaker = () => {
     setEditingSpeaker(null);
-    const defaultGrp = groupsList[0] || 'Kantor';
     setSpeakerForm({
       name: '',
       ip_address: '',
-      port: 5004,
-      groups: [defaultGrp],
-      groupsText: defaultGrp,
-      zone: defaultGrp
+      port: 5004
     });
     setShowSpeakerModal(true);
   };
@@ -1336,36 +1130,12 @@ export default function App() {
   // Open Edit Speaker Modal
   const handleOpenEditSpeaker = (speaker) => {
     setEditingSpeaker(speaker);
-    const grps = getSpeakerGroups(speaker);
-    const textVal = grps.join(', ');
     setSpeakerForm({
       name: speaker.name,
       ip_address: speaker.ip_address,
-      port: speaker.port || 5004,
-      groups: grps,
-      groupsText: textVal,
-      zone: grps[0] || 'Kantor'
+      port: speaker.port || 5004
     });
     setShowSpeakerModal(true);
-  };
-
-  // Toggle group selection badge in speaker form
-  const toggleSpeakerFormGroup = (groupName) => {
-    const raw = speakerForm.groupsText || '';
-    const current = raw.split(',').map(g => g.trim()).filter(Boolean);
-    const lower = groupName.trim().toLowerCase();
-    let next;
-    if (current.some(g => g.toLowerCase() === lower)) {
-      next = current.filter(g => g.toLowerCase() !== lower);
-    } else {
-      next = [...current, groupName.trim()];
-    }
-    setSpeakerForm(prev => ({
-      ...prev,
-      groupsText: next.join(', '),
-      groups: next,
-      zone: next[0] || 'Kantor'
-    }));
   };
 
   // Save Speaker (Create / Update)
@@ -1374,18 +1144,10 @@ export default function App() {
     if (isSavingSpeaker) return;
     setIsSavingSpeaker(true);
     try {
-      const parsedGrps = (speakerForm.groupsText || '')
-        .split(',')
-        .map(g => g.trim())
-        .filter(Boolean);
-      const finalGroups = parsedGrps.length > 0 ? parsedGrps : ['Kantor'];
       const payload = {
         name: speakerForm.name,
         ip_address: speakerForm.ip_address,
-        port: speakerForm.port || 5004,
-        groups: finalGroups,
-        group: finalGroups[0],
-        zone: finalGroups[0]
+        port: speakerForm.port || 5004
       };
 
       if (editingSpeaker) {
@@ -1454,8 +1216,6 @@ export default function App() {
       time_str: '08:00',
       days_of_week: 'mon,tue,wed,thu,fri',
       target_mode: 'all',
-      target_group: '',
-      target_zone: '',
       target_speaker_id: 0,
       target_speakers: '',
       target_multicast: true,
@@ -1478,8 +1238,6 @@ export default function App() {
       time_str: schedule.time_str || '08:00',
       days_of_week: schedule.days_of_week || 'mon,tue,wed,thu,fri',
       target_mode: schedule.target_mode || 'all',
-      target_group: schedule.target_group || schedule.target_zone || '',
-      target_zone: schedule.target_group || schedule.target_zone || '',
       target_speaker_id: schedule.target_speaker_id || 0,
       target_speakers: schedule.target_speakers || '',
       target_multicast: Boolean(schedule.target_multicast),
@@ -1502,8 +1260,6 @@ export default function App() {
       time_str: schedule.time_str || '08:00',
       days_of_week: schedule.days_of_week || 'mon,tue,wed,thu,fri',
       target_mode: schedule.target_mode || 'all',
-      target_group: schedule.target_group || schedule.target_zone || '',
-      target_zone: schedule.target_group || schedule.target_zone || '',
       target_speaker_id: schedule.target_speaker_id || 0,
       target_speakers: schedule.target_speakers || '',
       target_multicast: Boolean(schedule.target_multicast),
@@ -1720,72 +1476,6 @@ export default function App() {
     return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
   };
 
-  // Group Management Handlers
-  const handleCreateGroup = async (e) => {
-    if (e) e.preventDefault();
-    const name = newGroupName.trim();
-    if (!name) return;
-    try {
-      const res = await fetch('/api/groups', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name })
-      });
-      if (res.ok) {
-        setNewGroupName('');
-        fetchGroups();
-      } else {
-        const err = await res.json();
-        alert(err.detail || 'Gagal menambah group');
-      }
-    } catch {
-      alert('Gagal menghubungi server');
-    }
-  };
-
-  const handleUpdateGroup = async (oldName, newName) => {
-    const trimmed = (newName || '').trim();
-    if (!trimmed || oldName === trimmed) {
-      setEditingGroupOldName(null);
-      return;
-    }
-    try {
-      const res = await fetch(`/api/groups/${encodeURIComponent(oldName)}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: trimmed })
-      });
-      if (res.ok) {
-        setEditingGroupOldName(null);
-        fetchGroups();
-        fetchData();
-      } else {
-        const err = await res.json();
-        alert(err.detail || 'Gagal mengubah group');
-      }
-    } catch {
-      alert('Gagal menghubungi server');
-    }
-  };
-
-  const handleDeleteGroup = async (groupName) => {
-    if (!await requestDelete(groupName, 'Grup akan dihapus. Speaker tetap tersimpan dan dilepas dari grup ini.')) return;
-    try {
-      const res = await fetch(`/api/groups/${encodeURIComponent(groupName)}`, {
-        method: 'DELETE'
-      });
-      if (res.ok) {
-        fetchGroups();
-        fetchData();
-      } else {
-        const err = await res.json();
-        alert(err.detail || 'Gagal menghapus group');
-      }
-    } catch {
-      alert('Gagal menghubungi server');
-    }
-  };
-
   // Schedule Day Selection Helpers
   const toggleScheduleDay = (dayKey) => {
     const raw = newSchedule.days_of_week || '';
@@ -1857,47 +1547,24 @@ export default function App() {
 
   // Helper target label for schedule badge in table
   const getScheduleTargetBadge = (s) => {
-    const grp = (s.target_group || s.target_zone || '').trim();
     const rawSpkIds = (s.target_speakers ? s.target_speakers.split(',') : (s.target_speaker_id ? [s.target_speaker_id] : []))
       .map(x => parseInt(String(x).trim(), 10))
       .filter(Boolean);
-    const grpList = grp ? grp.split(',').map(x => x.trim()).filter(Boolean) : [];
 
-    if (s.target_mode === 'all' || (!grpList.length && !rawSpkIds.length)) {
-      return 'Semua Speaker';
+    if (s.target_mode === 'all' || !rawSpkIds.length) {
+      return s.target_mode !== 'all' && !rawSpkIds.length ? 'Target belum tersedia' : 'Semua Speaker';
     }
 
-    // Hybrid: Group + Speaker
-    if (grpList.length > 0 && rawSpkIds.length > 0) {
-      if (grpList.length === 1 && rawSpkIds.length === 1) {
-        const sp = speakers.find(x => x.id === rawSpkIds[0]);
-        return `${grpList[0]} + ${sp?.name || `Spk ${rawSpkIds[0]}`}`;
-      }
-      return `${grpList.length} Group + ${rawSpkIds.length} Spk`;
+    if (rawSpkIds.length === 1) {
+      const sp = speakers.find(x => x.id === rawSpkIds[0]);
+      return `Speaker: ${sp?.name || `ID ${rawSpkIds[0]}`}`;
     }
-
-    // Group only
-    if (grpList.length > 0) {
-      if (grpList.length === 1) return `Group: ${grpList[0]}`;
-      if (grpList.length === 2) return `${grpList[0]} + ${grpList[1]}`;
-      return `${grpList.length} Group Terpilih`;
+    if (rawSpkIds.length === 2) {
+      const sp1 = speakers.find(x => x.id === rawSpkIds[0]);
+      const sp2 = speakers.find(x => x.id === rawSpkIds[1]);
+      return `${sp1?.name || 'Spk 1'} + ${sp2?.name || 'Spk 2'}`;
     }
-
-    // Speaker only
-    if (rawSpkIds.length > 0) {
-      if (rawSpkIds.length === 1) {
-        const sp = speakers.find(x => x.id === rawSpkIds[0]);
-        return `Speaker: ${sp?.name || `ID ${rawSpkIds[0]}`}`;
-      }
-      if (rawSpkIds.length === 2) {
-        const sp1 = speakers.find(x => x.id === rawSpkIds[0]);
-        const sp2 = speakers.find(x => x.id === rawSpkIds[1]);
-        return `${sp1?.name || 'Spk 1'} + ${sp2?.name || 'Spk 2'}`;
-      }
-      return `${rawSpkIds.length} Speaker Terpilih`;
-    }
-
-    return 'Semua Speaker';
+    return `${rawSpkIds.length} Speaker Terpilih`;
   };
 
   const isPlaying = playback.status === 'STREAMING' || playback.status === 'PLAYING';
@@ -2079,20 +1746,15 @@ export default function App() {
                   <span>K3</span>
                 </button>
 
-                {/* MULTI TARGET SELECTOR (BISA CENTANG MULTI GROUP ATAU MULTI SPEAKER) */}
+                {/* MULTI TARGET SELECTOR (BISA CENTANG SATU ATAU BEBERAPA SPEAKER) */}
                 <MultiTargetSelector
-                  targetMode={targetMode}
-                  selectedGroups={selectedGroups}
                   selectedSpeakerIds={selectedSpeakerIds}
-                  onChange={({ targetMode: tm, selectedGroups: sg, selectedSpeakerIds: spids }) => {
+                  onChange={({ targetMode: tm, selectedSpeakerIds: spids }) => {
                     setTargetMode(tm);
-                    setSelectedGroups(sg);
-                    setSelectedGroup(sg[0] || 'Kantor');
                     setSelectedSpeakerIds(spids);
                     setSelectedSpeakerId(spids[0] || null);
                   }}
                   speakers={speakers}
-                  groupsList={groupsList}
                   variant={isPlaying || hasEmergency ? 'dark' : 'light'}
                   size="sm"
                   align="right"
@@ -2638,34 +2300,10 @@ export default function App() {
                   variant="light"
                   size="sm"
                 />
-
-                {/* Group Dropdown */}
-                <CustomDropdown
-                  value={groupFilter}
-                  onChange={setGroupFilter}
-                  options={[
-                    { value: 'all', label: 'Semua Group' },
-                    ...groupsList.map((g) => ({
-                      value: g,
-                      label: `Group: ${g}`
-                    }))
-                  ]}
-                  variant="light"
-                  size="sm"
-                />
               </div>
 
               {/* Action Buttons */}
               <div className="flex items-center gap-2">
-                <button
-                  onClick={() => setShowGroupModal(true)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition-all cursor-pointer"
-                  title="Tambah, ubah nama, atau kelola group speaker"
-                >
-                  <Layers className="w-3.5 h-3.5 text-slate-600" />
-                  <span>Kelola Group</span>
-                </button>
-
                 <button
                   onClick={handleScanAll}
                   disabled={isScanning}
@@ -2698,7 +2336,6 @@ export default function App() {
                     <tr>
                       <th className="py-2.5 px-3.5">Status</th>
                       <th className="py-2.5 px-3">Nama Perangkat</th>
-                      <th className="py-2.5 px-3">Group</th>
                       <th className="py-2.5 px-3">Alamat IP</th>
                       <th className="py-2.5 px-3 text-right pr-4">Aksi</th>
                     </tr>
@@ -2732,15 +2369,6 @@ export default function App() {
                               <div className="min-w-0">
                                 <span className="block truncate">{s.name}</span>
                               </div>
-                            </div>
-                          </td>
-                          <td className="py-2 px-3">
-                            <div className="flex flex-wrap items-center gap-1">
-                              {getSpeakerGroups(s).map(g => (
-                                <span key={g} className="inline-block px-2 py-0.5 rounded-md text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/70">
-                                  {g}
-                                </span>
-                              ))}
                             </div>
                           </td>
                           <td className="py-2 px-3 whitespace-nowrap">
@@ -2866,45 +2494,6 @@ export default function App() {
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-blue-500 outline-hidden"
                   />
                 </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-medium text-slate-700">Group Audio</label>
-                  <span className="text-[11px] text-slate-400">Pilih satu atau beberapa group</span>
-                </div>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ketik nama group, pisahkan koma untuk beberapa group: Kantor, Satpam"
-                  value={speakerForm.groupsText || ''}
-                  onChange={e => setSpeakerForm({ ...speakerForm, groupsText: e.target.value })}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-blue-500 outline-hidden"
-                />
-                {groupsList.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                    {groupsList.map(g => {
-                      const selected = (speakerForm.groupsText || '')
-                        .split(',')
-                        .map(x => x.trim().toLowerCase())
-                        .includes(g.toLowerCase());
-                      return (
-                        <button
-                          type="button"
-                          key={g}
-                          onClick={() => toggleSpeakerFormGroup(g)}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] border transition-all cursor-pointer ${
-                            selected
-                              ? 'bg-blue-600 border-blue-600 text-white font-medium shadow-2xs'
-                              : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          {g} {selected && '✓'}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
 
               <div className="modal-actions pt-1.5 flex justify-end gap-2">
@@ -3091,7 +2680,7 @@ export default function App() {
             </fieldset>
             <fieldset className="form-section">
               <legend>Tujuan siaran</legend>
-              <div className="form-field"><span className="field-label">Speaker penerima</span><MultiTargetSelector targetMode={newSchedule.target_mode || 'all'} selectedGroups={newSchedule.target_group ? newSchedule.target_group.split(',').map(group => group.trim()).filter(Boolean) : []} selectedSpeakerIds={newSchedule.target_speakers ? newSchedule.target_speakers.split(',').map(id => parseInt(id.trim(), 10)).filter(Boolean) : (newSchedule.target_speaker_id ? [newSchedule.target_speaker_id] : [])} onChange={({ targetMode, selectedGroups, selectedSpeakerIds }) => setNewSchedule(previous => ({ ...previous, target_mode: targetMode, target_group: selectedGroups.join(', '), target_zone: selectedGroups.join(', '), target_speakers: selectedSpeakerIds.join(', '), target_speaker_id: selectedSpeakerIds[0] || 0 }))} speakers={speakers} groupsList={groupsList} variant="light" size="md" align="left" className="w-full" buttonClassName="w-full bg-white justify-between" /></div>
+              <div className="form-field"><span className="field-label">Speaker penerima</span><MultiTargetSelector selectedSpeakerIds={newSchedule.target_speakers ? newSchedule.target_speakers.split(',').map(id => parseInt(id.trim(), 10)).filter(Boolean) : (newSchedule.target_speaker_id ? [newSchedule.target_speaker_id] : [])} onChange={({ targetMode, selectedSpeakerIds }) => setNewSchedule(previous => ({ ...previous, target_mode: targetMode, target_speakers: selectedSpeakerIds.join(', '), target_speaker_id: selectedSpeakerIds[0] || 0 }))} speakers={speakers} variant="light" size="md" align="left" className="w-full" buttonClassName="w-full bg-white justify-between" /></div>
               <label className="checkbox-field"><input type="checkbox" checked={newSchedule.target_local} onChange={e => setNewSchedule({ ...newSchedule, target_local: e.target.checked })} /><span>Putar juga di speaker server</span></label>
             </fieldset>
           </form>
@@ -3135,131 +2724,6 @@ export default function App() {
             <div className="form-field"><label htmlFor="upload-name">Nama audio</label><input id="upload-name" required placeholder="Contoh: Apel pagi" value={uploadDisplayName} onChange={e => setUploadDisplayName(e.target.value)} /></div>
             <div className="form-field"><label htmlFor="upload-category">Kategori siaran</label><CustomDropdown id="upload-category" value={uploadCategory} onChange={setUploadCategory} options={[{ value: 'biasa', label: 'Rutin', sublabel: 'Prioritas 3 - pengumuman harian' }, { value: 'safety', label: 'K3 & Safety', sublabel: 'Prioritas 2 - keselamatan kerja' }, { value: 'darurat', label: 'Darurat', sublabel: 'Prioritas 1 - mendahului siaran lain' }]} className="w-full" buttonClassName="w-full bg-white justify-between" /><p className="field-hint">Kategori menentukan urutan prioritas saat tujuan siaran sedang digunakan.</p></div>
           </form>
-        </Modal>
-      )}
-
-      {/* ========================================================= */}
-      {/* MODAL: KELOLA GROUP SPEAKER                               */}
-      {/* ========================================================= */}
-      {showGroupModal && (
-        <Modal title={<> Kelola Group Speaker </>} description={<> Tambah group baru, ubah nama group, atau hapus group </>} onClose={() => { setShowGroupModal(false); setEditingGroupOldName(null); }} size="md">
-
-            {/* Form Tambah Group */}
-            <form onSubmit={handleCreateGroup} className="mt-4 flex gap-2">
-              <input
-                type="text"
-                placeholder="Nama group baru... contoh: Workshop, Dermaga 2"
-                value={newGroupName}
-                onChange={e => setNewGroupName(e.target.value)}
-                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-blue-500 outline-hidden"
-              />
-              <button
-                type="submit"
-                disabled={!newGroupName.trim()}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white shadow-xs transition-all cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Tambah</span>
-              </button>
-            </form>
-
-            {/* List of Groups */}
-            <div className="flex-1 overflow-y-auto space-y-2 mt-4 text-xs pr-1">
-              <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider px-1">
-                Daftar Group Aktif ({groupsList.length})
-              </div>
-              {groupsList.length === 0 ? (
-                <div className="p-6 text-center text-slate-400 text-xs">
-                  Belum ada group terdaftar.
-                </div>
-              ) : (
-                groupsList.map((g) => {
-                  const speakerCount = speakers.filter(s => getSpeakerGroups(s).includes(g)).length;
-                  const isEditing = editingGroupOldName === g;
-
-                  return (
-                    <div
-                      key={g}
-                      className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2 transition-all hover:bg-slate-100/60"
-                    >
-                      {isEditing ? (
-                        <div className="flex-1 flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={editingGroupNewName}
-                            onChange={e => setEditingGroupNewName(e.target.value)}
-                            onKeyDown={e => {
-                              if (e.key === 'Enter') handleUpdateGroup(g, editingGroupNewName);
-                              if (e.key === 'Escape') setEditingGroupOldName(null);
-                            }}
-                            autoFocus
-                            className="flex-1 px-2.5 py-1.5 rounded-lg border border-blue-400 bg-white text-xs outline-hidden focus:ring-1 focus:ring-blue-500"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateGroup(g, editingGroupNewName)}
-                            className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-medium text-xs cursor-pointer shadow-xs"
-                          >
-                            Simpan
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingGroupOldName(null)}
-                            className="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 font-medium text-xs cursor-pointer"
-                          >
-                            Batal
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <span className="font-semibold text-slate-800 truncate">{g}</span>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-white border border-slate-200 text-slate-500">
-                              {speakerCount} Speaker
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingGroupOldName(g);
-                                setEditingGroupNewName(g);
-                              }}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-blue-600 hover:bg-white transition-colors cursor-pointer"
-                              title="Ubah nama group"
-                            >
-                              <Edit2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteGroup(g)}
-                              className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-white transition-colors cursor-pointer"
-                              title="Hapus group"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-
-            <div className="pt-3 mt-3 border-t border-slate-100 flex justify-end">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowGroupModal(false);
-                  setEditingGroupOldName(null);
-                }}
-                className="px-4 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors cursor-pointer"
-              >
-                Tutup
-              </button>
-            </div>
         </Modal>
       )}
 

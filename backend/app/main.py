@@ -21,11 +21,8 @@ from pydantic import BaseModel
 from app.config import AUDIO_DIR, BASE_DIR, DEFAULT_MULTICAST_IP, DEFAULT_MULTICAST_PORT
 from app.database import (
     init_db, get_db, log_event, get_settings, update_settings,
-    get_all_speakers, get_speaker_by_id, create_speaker, update_speaker, 
+    get_all_speakers, get_speaker_by_id, create_speaker, update_speaker,
     delete_speaker, update_speaker_status,
-    get_all_groups, create_group, update_group, delete_group,
-    get_all_zones, create_zone, update_zone, delete_zone,
-    parse_groups
 )
 from app.audio_engine import audio_engine, resolve_audio_category
 from app.audio_codecs import CODECS
@@ -47,16 +44,10 @@ class ConnectionManager:
         self.active_connections.append(websocket)
         # Kirim status awal playback
         await websocket.send_json(audio_engine.get_status())
-        # Kirim status awal seluruh speaker dan group
+        # Kirim status awal seluruh speaker
         try:
             speakers = get_all_speakers()
             await websocket.send_json({"type": "speakers_update", "speakers": speakers})
-        except Exception:
-            pass
-        try:
-            groups = get_all_groups()
-            await websocket.send_json({"type": "groups_update", "groups": groups})
-            await websocket.send_json({"type": "zones_update", "zones": groups})
         except Exception:
             pass
 
@@ -351,10 +342,7 @@ class PlayRequest(BaseModel):
     filename: Optional[str] = None
     enable_multicast: Optional[bool] = None
     enable_local: Optional[bool] = None
-    target_mode: Optional[str] = "all"  # 'all', 'group', 'zone', 'speaker', 'custom'
-    target_group: Optional[str] = None
-    target_groups: Optional[List[str]] = None
-    target_zone: Optional[str] = None
+    target_mode: Optional[str] = "all"  # 'all' | 'speaker'
     speaker_id: Optional[int] = None
     speaker_ids: Optional[List[int]] = None
 
@@ -379,55 +367,30 @@ def play_audio(req: PlayRequest):
     target_endpoints = None
     target_desc = "Semua Speaker"
 
-    # Hybrid Target Resolution: Mendukung kombinasi group DAN speaker spesifik sekaligus
-    raw_groups = list(req.target_groups or [])
-    if req.target_group:
-        raw_groups.extend([g.strip() for g in req.target_group.replace("[","").replace("]","").replace('"','').split(",") if g.strip()])
-    if req.target_zone:
-        raw_groups.extend([g.strip() for g in req.target_zone.replace("[","").replace("]","").replace('"','').split(",") if g.strip()])
-    target_groups = list(dict.fromkeys(raw_groups))
-
     raw_ids = list(req.speaker_ids or [])
     if req.speaker_id and req.speaker_id not in raw_ids:
         raw_ids.append(req.speaker_id)
     target_speaker_ids = list(dict.fromkeys(raw_ids))
 
-    is_all_mode = (req.target_mode == "all" and not target_groups and not target_speaker_ids)
+    is_all_mode = (req.target_mode == "all" and not target_speaker_ids)
 
-    if not is_all_mode and (target_groups or target_speaker_ids):
-        matching_dict = {}
+    if not is_all_mode:
         with get_db() as conn:
-            all_spk_rows = conn.execute("SELECT id, name, ip_address, port, groups, zone FROM speakers WHERE enabled = 1 AND ip_address NOT LIKE 'pending-%'").fetchall()
-            
-            # 1. Match berdasarkan Group
-            if target_groups:
-                for r in all_spk_rows:
-                    grps = parse_groups(r["groups"] or r["zone"])
-                    if any(tg.lower() in [x.lower() for x in grps] or (r["zone"] and r["zone"].lower() == tg.lower()) for tg in target_groups):
-                        matching_dict[r["id"]] = r
+            all_spk_rows = conn.execute(
+                "SELECT id, name, ip_address, port FROM speakers WHERE enabled = 1 AND ip_address NOT LIKE 'pending-%'"
+            ).fetchall()
+            matching_rows = [r for r in all_spk_rows if r["id"] in target_speaker_ids]
 
-            # 2. Match berdasarkan Speaker ID spesifik
-            if target_speaker_ids:
-                for r in all_spk_rows:
-                    if r["id"] in target_speaker_ids:
-                        matching_dict[r["id"]] = r
-
-        if matching_dict:
-            target_endpoints = [f"{r['ip_address']}:{r['port']}" for r in matching_dict.values()]
-            desc_parts = []
-            if target_groups:
-                desc_parts.append(f"{len(target_groups)} Group ({', '.join(target_groups)})")
-            if target_speaker_ids:
-                spk_names = [r["name"] for r in matching_dict.values() if r["id"] in target_speaker_ids]
-                if len(target_speaker_ids) == 1 and spk_names:
-                    desc_parts.append(f"Speaker {spk_names[0]}")
-                else:
-                    desc_parts.append(f"{len(target_speaker_ids)} Speaker")
-            target_desc = " + ".join(desc_parts) + f" ({len(target_endpoints)} Speaker)"
+        if matching_rows:
+            target_endpoints = [f"{r['ip_address']}:{r['port']}" for r in matching_rows]
+            if len(matching_rows) == 1:
+                target_desc = f"Speaker {matching_rows[0]['name']}"
+            else:
+                target_desc = f"{len(matching_rows)} Speaker"
         else:
             raise HTTPException(
                 status_code=404,
-                detail="Speaker atau group target tidak ditemukan atau sedang nonaktif"
+                detail="Speaker target tidak ditemukan atau sedang nonaktif"
             )
 
     if is_all_mode:
@@ -511,17 +474,11 @@ class SpeakerCreate(BaseModel):
     name: str
     ip_address: str
     port: int = 5004
-    groups: Optional[List[str]] = None
-    group: Optional[str] = None
-    zone: Optional[str] = None
 
 class SpeakerUpdate(BaseModel):
     name: str
     ip_address: str
     port: int = 5004
-    groups: Optional[List[str]] = None
-    group: Optional[str] = None
-    zone: Optional[str] = None
     enabled: int = 1
 
 @app.get("/api/speakers")
@@ -534,14 +491,9 @@ async def add_speaker(s: SpeakerCreate):
     safe_port = validate_speaker_port(s.port)
     safe_name = sanitize_label(s.name) or "Speaker"
     try:
-        grps = parse_groups(s.groups if s.groups is not None else (s.group or s.zone or "Kantor"))
-        if not grps:
-            grps = ["Kantor"]
-        new_id = create_speaker(safe_name, safe_ip, safe_port, groups=grps, zone=grps[0])
-        log_event("SPEAKER_ADDED", f"Menambah speaker '{safe_name}' ({safe_ip}) ke group: {', '.join(grps)}")
+        new_id = create_speaker(safe_name, safe_ip, safe_port)
+        log_event("SPEAKER_ADDED", f"Menambah speaker '{safe_name}' ({safe_ip})")
         await manager.broadcast({"type": "speakers_update", "speakers": get_all_speakers()})
-        await manager.broadcast({"type": "groups_update", "groups": get_all_groups()})
-        await manager.broadcast({"type": "zones_update", "zones": get_all_groups()})
         return {"message": "Speaker berhasil ditambahkan", "id": new_id}
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Gagal menambah speaker: {e}")
@@ -554,14 +506,9 @@ async def edit_speaker(speaker_id: int, s: SpeakerUpdate):
     safe_ip = validate_speaker_ip(s.ip_address)
     safe_port = validate_speaker_port(s.port)
     safe_name = sanitize_label(s.name) or existing["name"]
-    grps = parse_groups(s.groups if s.groups is not None else (s.group or s.zone or "Kantor"))
-    if not grps:
-        grps = ["Kantor"]
-    update_speaker(speaker_id, safe_name, safe_ip, safe_port, groups=grps, zone=grps[0], enabled=s.enabled)
+    update_speaker(speaker_id, safe_name, safe_ip, safe_port, enabled=s.enabled)
     log_event("SPEAKER_UPDATED", f"Memperbarui speaker '{safe_name}' ({safe_ip})")
     await manager.broadcast({"type": "speakers_update", "speakers": get_all_speakers()})
-    await manager.broadcast({"type": "groups_update", "groups": get_all_groups()})
-    await manager.broadcast({"type": "zones_update", "zones": get_all_groups()})
     return {"message": "Speaker berhasil diperbarui"}
 
 @app.delete("/api/speakers/{speaker_id}")
@@ -572,8 +519,6 @@ async def remove_speaker(speaker_id: int):
     delete_speaker(speaker_id)
     log_event("SPEAKER_DELETED", f"Menghapus speaker '{existing['name']}' ({existing['ip_address']})")
     await manager.broadcast({"type": "speakers_update", "speakers": get_all_speakers()})
-    await manager.broadcast({"type": "groups_update", "groups": get_all_groups()})
-    await manager.broadcast({"type": "zones_update", "zones": get_all_groups()})
     return {"message": "Speaker berhasil dihapus"}
 
 @app.post("/api/speakers/{speaker_id}/ping")
@@ -607,85 +552,6 @@ def test_speaker_audio_endpoint(speaker_id: int):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-# --- GROUPS & ZONES MANAGEMENT ---
-class GroupCreate(BaseModel):
-    name: str
-    description: Optional[str] = ""
-
-class GroupUpdate(BaseModel):
-    name: str
-    description: Optional[str] = ""
-
-@app.get("/api/groups")
-def list_groups():
-    return get_all_groups()
-
-@app.post("/api/groups")
-async def add_group(g: GroupCreate):
-    name = g.name.strip()
-    if not name:
-        raise HTTPException(status_code=400, detail="Nama group tidak boleh kosong")
-    try:
-        new_id = create_group(name, g.description or "")
-        log_event("GROUP_CREATED", f"Menambah group baru: '{name}'")
-        await manager.broadcast({"type": "groups_update", "groups": get_all_groups()})
-        await manager.broadcast({"type": "zones_update", "zones": get_all_groups()})
-        return {"message": "Group berhasil ditambahkan", "id": new_id, "name": name}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Gagal menambah group: {e}")
-
-@app.put("/api/groups/{group_name}")
-async def rename_group(group_name: str, g: GroupUpdate):
-    old_name = group_name.strip()
-    new_name = g.name.strip()
-    if not new_name:
-        raise HTTPException(status_code=400, detail="Nama group baru tidak boleh kosong")
-    try:
-        update_group(old_name, new_name, g.description)
-        log_event("GROUP_RENAMED", f"Mengubah nama group '{old_name}' menjadi '{new_name}'")
-        await manager.broadcast({"type": "groups_update", "groups": get_all_groups()})
-        await manager.broadcast({"type": "zones_update", "zones": get_all_groups()})
-        await manager.broadcast({"type": "speakers_update", "speakers": get_all_speakers()})
-        return {"message": "Group berhasil diperbarui", "name": new_name}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Gagal memperbarui group: {e}")
-
-@app.delete("/api/groups/{group_name}")
-async def remove_group(group_name: str):
-    name = group_name.strip()
-    try:
-        delete_group(name)
-        log_event("GROUP_DELETED", f"Menghapus group '{name}'")
-        await manager.broadcast({"type": "groups_update", "groups": get_all_groups()})
-        await manager.broadcast({"type": "zones_update", "zones": get_all_groups()})
-        await manager.broadcast({"type": "speakers_update", "speakers": get_all_speakers()})
-        return {"message": f"Group '{name}' berhasil dihapus"}
-    except Exception as e:
-        raise HTTPException(status_code=400, detail=f"Gagal menghapus group: {e}")
-
-# Legacy Zone Endpoints (Alias ke Groups)
-class ZoneCreate(GroupCreate):
-    pass
-
-class ZoneUpdate(GroupUpdate):
-    pass
-
-@app.get("/api/zones")
-def list_zones():
-    return get_all_groups()
-
-@app.post("/api/zones")
-async def add_zone(z: ZoneCreate):
-    return await add_group(z)
-
-@app.put("/api/zones/{zone_name}")
-async def rename_zone(zone_name: str, z: ZoneUpdate):
-    return await rename_group(zone_name, z)
-
-@app.delete("/api/zones/{zone_name}")
-async def remove_zone(zone_name: str):
-    return await remove_group(zone_name)
-
 # --- SCHEDULES ---
 class ScheduleCreate(BaseModel):
     name: str
@@ -698,8 +564,6 @@ class ScheduleCreate(BaseModel):
     target_multicast: bool = True
     target_local: bool = False
     target_mode: Optional[str] = "all"
-    target_group: Optional[str] = ""
-    target_zone: Optional[str] = ""
     target_speaker_id: Optional[int] = 0
     target_speakers: Optional[str] = ""
     enabled: bool = True
@@ -749,15 +613,16 @@ def validate_once_date(once_date: Optional[str], time_str: str) -> str:
 
 @app.post("/api/schedules")
 async def create_schedule(s: ScheduleCreate):
-    t_group = (s.target_group or s.target_zone or "").strip()
+    has_speakers = bool((s.target_speakers or "").strip() or s.target_speaker_id)
+    norm_mode = "speaker" if has_speakers else "all"
     norm_time = normalize_time_str(s.time_str)
     once_date = validate_once_date(s.once_date, norm_time) if s.schedule_type == "once" else None
     with get_db() as conn:
         cursor = conn.cursor()
         cursor.execute("""
             INSERT INTO schedules (name, audio_file_id, schedule_type, time_str, once_date, days_of_week, interval_hours, target_multicast, target_local, target_mode, target_group, target_zone, target_speaker_id, target_speakers, enabled)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (s.name, s.audio_file_id, s.schedule_type, norm_time, once_date, s.days_of_week, s.interval_hours, int(s.target_multicast), int(s.target_local), s.target_mode or "all", t_group, t_group, s.target_speaker_id or 0, s.target_speakers or "", int(s.enabled)))
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?)
+        """, (s.name, s.audio_file_id, s.schedule_type, norm_time, once_date, s.days_of_week, s.interval_hours, int(s.target_multicast), int(s.target_local), norm_mode, s.target_speaker_id or 0, s.target_speakers or "", int(s.enabled)))
         conn.commit()
 
     reload_schedules()
@@ -767,7 +632,8 @@ async def create_schedule(s: ScheduleCreate):
 
 @app.put("/api/schedules/{schedule_id}")
 async def update_schedule(schedule_id: int, s: ScheduleCreate):
-    t_group = (s.target_group or s.target_zone or "").strip()
+    has_speakers = bool((s.target_speakers or "").strip() or s.target_speaker_id)
+    norm_mode = "speaker" if has_speakers else "all"
     norm_time = normalize_time_str(s.time_str)
     once_date = validate_once_date(s.once_date, norm_time) if s.schedule_type == "once" else None
     with get_db() as conn:
@@ -775,9 +641,9 @@ async def update_schedule(schedule_id: int, s: ScheduleCreate):
             UPDATE schedules 
             SET name = ?, audio_file_id = ?, schedule_type = ?, time_str = ?, once_date = ?,
                 days_of_week = ?, interval_hours = ?, target_multicast = ?, target_local = ?,
-                target_mode = ?, target_group = ?, target_zone = ?, target_speaker_id = ?, target_speakers = ?
+                target_mode = ?, target_group = '', target_zone = '', target_speaker_id = ?, target_speakers = ?
             WHERE id = ?
-        """, (s.name, s.audio_file_id, s.schedule_type, norm_time, once_date, s.days_of_week, s.interval_hours, int(s.target_multicast), int(s.target_local), s.target_mode or "all", t_group, t_group, s.target_speaker_id or 0, s.target_speakers or "", schedule_id))
+        """, (s.name, s.audio_file_id, s.schedule_type, norm_time, once_date, s.days_of_week, s.interval_hours, int(s.target_multicast), int(s.target_local), norm_mode, s.target_speaker_id or 0, s.target_speakers or "", schedule_id))
         conn.commit()
 
     reload_schedules()

@@ -7,7 +7,7 @@ from apscheduler.triggers.base import BaseTrigger
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from app.database import get_db, log_event, get_settings, parse_groups
+from app.database import get_db, log_event, get_settings
 from app.config import DEFAULT_MULTICAST_IP, DEFAULT_MULTICAST_PORT, AUDIO_DIR
 from app.audio_engine import audio_engine
 
@@ -76,16 +76,10 @@ def trigger_schedule_job(schedule_id: int, force: bool = False, once_at: datetim
     log_event("SCHEDULE_TRIGGERED", f"Memutar jadwal {'manual' if force else 'otomatis'}: '{row['name']}' ({row['display_name']})")
     try:
         tmode = row["target_mode"] if "target_mode" in row.keys() else "all"
-        tgroup = row["target_group"] if "target_group" in row.keys() else (row["target_zone"] if "target_zone" in row.keys() else "")
         tspk_id = row["target_speaker_id"] if "target_speaker_id" in row.keys() else 0
 
         target_endpoints = None
         target_desc = "Semua Speaker"
-
-        raw_groups = []
-        if tgroup:
-            raw_groups.extend([g.strip() for g in tgroup.replace("[","").replace("]","").replace('"','').split(",") if g.strip()])
-        target_groups = list(dict.fromkeys(raw_groups))
 
         raw_ids = []
         if tspk_id:
@@ -97,38 +91,25 @@ def trigger_schedule_job(schedule_id: int, force: bool = False, once_at: datetim
                     raw_ids.append(int(x.strip()))
         target_speaker_ids = list(dict.fromkeys(raw_ids))
 
-        is_all_mode = (tmode == "all" and not target_groups and not target_speaker_ids)
+        is_all_mode = (tmode == "all" and not target_speaker_ids)
         enable_multicast = bool(row["target_multicast"]) and is_all_mode
         enable_local = bool(row["target_local"])
 
         if not is_all_mode:
-            matching_dict = {}
             with get_db() as conn:
-                all_spk_rows = conn.execute("SELECT id, name, ip_address, port, groups, zone FROM speakers WHERE enabled = 1 AND ip_address NOT LIKE 'pending-%'").fetchall()
-                if target_groups:
-                    for r in all_spk_rows:
-                        grps = parse_groups(r["groups"] or r["zone"])
-                        if any(tg.lower() in [x.lower() for x in grps] or (r["zone"] and r["zone"].lower() == tg.lower()) for tg in target_groups):
-                            matching_dict[r["id"]] = r
-                if target_speaker_ids:
-                    for r in all_spk_rows:
-                        if r["id"] in target_speaker_ids:
-                            matching_dict[r["id"]] = r
+                all_spk_rows = conn.execute(
+                    "SELECT id, name, ip_address, port FROM speakers WHERE enabled = 1 AND ip_address NOT LIKE 'pending-%'"
+                ).fetchall()
+                matching_rows = [r for r in all_spk_rows if r["id"] in target_speaker_ids]
 
-            if matching_dict:
-                target_endpoints = [f"{r['ip_address']}:{r['port']}" for r in matching_dict.values()]
-                desc_parts = []
-                if target_groups:
-                    desc_parts.append(f"{len(target_groups)} Group ({', '.join(target_groups)})")
-                if target_speaker_ids:
-                    spk_names = [r["name"] for r in matching_dict.values() if r["id"] in target_speaker_ids]
-                    if len(target_speaker_ids) == 1 and spk_names:
-                        desc_parts.append(f"Speaker {spk_names[0]}")
-                    else:
-                        desc_parts.append(f"{len(target_speaker_ids)} Speaker")
-                target_desc = " + ".join(desc_parts) + f" ({len(target_endpoints)} Speaker)"
+            if matching_rows:
+                target_endpoints = [f"{r['ip_address']}:{r['port']}" for r in matching_rows]
+                if len(matching_rows) == 1:
+                    target_desc = f"Speaker {matching_rows[0]['name']}"
+                else:
+                    target_desc = f"{len(matching_rows)} Speaker"
             else:
-                log_event("SCHEDULE_WARNING", f"Target speaker/group untuk jadwal '{row['name']}' tidak ditemukan atau sedang offline. Siaran dibatalkan.")
+                log_event("SCHEDULE_WARNING", f"Target speaker untuk jadwal '{row['name']}' tidak ditemukan atau sedang nonaktif. Siaran dibatalkan.")
                 return
 
         if is_all_mode:
