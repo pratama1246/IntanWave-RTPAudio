@@ -2,188 +2,166 @@
 
 <p align="center"><img src="frontend/public/logo.png" width="120" alt="IntanWave logo" /></p>
 
-LAN-based public-address audio server with a React management console, FastAPI backend, SQLite storage, scheduled announcements, and FFmpeg RTP multicast/unicast delivery to IP speakers. Developed for the Pelindo Multi Terminal Tanjung Intan context; source availability does not establish site acceptance or emergency-system certification.
+**LAN-based RTP multicast/unicast audio broadcast server with a React management console, FastAPI backend, SQLite storage, scheduled announcements, and FFmpeg delivery to IP speakers.**
 
-This repository is the **web/Python RTP server**, not IntanWave Desktop (C#/WinUI). **Start:** [Prepare a Linux Docker instance](#prepare-a-linux-docker-instance) or [Run a development instance](#run-a-development-instance). **Project contact:** [Pratama Putra](https://github.com/pratama1246); use [repository issues](https://github.com/pratama1246/IntanWave-RTPAudio/issues) for reproducible software faults. The site owner must define operational contacts; no on-call rota or response-time commitment is documented here.
+![Docker](https://img.shields.io/badge/Docker-Host_Network-2496ED?logo=docker&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688?logo=fastapi&logoColor=white)
+![React](https://img.shields.io/badge/React-19.3.1-61DAFB?logo=react&logoColor=black)
+![pnpm](https://img.shields.io/badge/pnpm-12.18.0-F69220?logo=pnpm&logoColor=white)
+![SQLite](https://img.shields.io/badge/SQLite-Local-003B57?logo=sqlite&logoColor=white)
+![Memory Limit](https://img.shields.io/badge/RAM_Limit-150M-555555)
+![License](https://img.shields.io/badge/License-MIT-green)
 
-## Reader assumptions
+Developed for PT Pelabuhan Indonesia (Persero) Cabang Tanjung Intan as the **web/Python RTP server** (separate from IntanWave Desktop, C#/WinUI 3). Source availability does not establish site acceptance or emergency-system certification. **Contact:** [Pratama Putra](https://github.com/pratama1246) · [Issues](https://github.com/pratama1246/IntanWave-RTPAudio/issues).
 
-Operators should understand LAN/VLAN addressing, UDP/multicast reachability, receiver configuration, and server logs. Developers additionally need Python, pnpm, and React/FastAPI. Commands run from the repository root unless another directory is stated. Docker commands below target Linux host networking; Windows development uses a separate Python process.
+---
 
-RTP transports encoded audio, not an assurance of acoustic synchronization. ICMP ping tests reachability, not audio reception. A successful HTTP health check does not prove that a horn speaker is playing. Site audio and emergency operating procedures take precedence over a dashboard indicator.
+## Quick Start (Linux Docker)
 
-## Choose a section
+Test in an isolated host/network first. Startup initializes the scheduler, so an existing `backend/storage/pa_system.db` may contain enabled schedules.
 
-- [Developer and installation procedures](#developer-and-installation-procedures)
-- [Operator procedures](#operator-procedures)
-- [Troubleshooting and escalation](#troubleshooting-and-escalation)
-- [Configuration reference](#configuration-reference)
-- [Dependency reference](#dependency-reference)
-- [Architecture explanation](#architecture-explanation)
-- [Source reference](#source-reference)
-- [License](#license)
+```bash
+git clone https://github.com/pratama1246/IntanWave-RTPAudio.git
+cd IntanWave-RTPAudio
 
-## Developer and installation procedures
+# Inspect network_mode: host, mounts, and existing schedules first
+docker compose up -d --build
+docker compose ps
 
-### Prepare a Linux Docker instance
+# Health check (does not verify speaker audio playback)
+curl -f http://127.0.0.1:7080/api/health
+```
 
-Use an isolated test host/network first. Startup initializes the application and scheduler; an existing storage directory may contain enabled schedules. The Compose file uses host networking, a 150m memory cap, and local storage/code mounts. The cap is a configured limit, not a measured memory requirement or availability guarantee.
+Open `http://<server-IP>:7080` from an approved LAN workstation. Note that `deploy-linux.sh` alters Git tracking/filemode for the database and storage permissions before launching Compose; review it before using it in place of the explicit commands above.
 
-1. On the Linux host, clone the repository with `git clone https://github.com/pratama1246/IntanWave-RTPAudio.git`.
-2. Enter the checkout directory with `cd IntanWave-RTPAudio`.
-3. Inspect `docker-compose.yml`, especially destinations, storage/code mounts, host networking, and existing schedules in the intended database. Coordinate isolation of operational receivers before startup.
-4. At the repository root, run `docker compose up -d --build`.
-5. At the same location, run `docker compose ps` and check the `audio-server` service state.
-6. From the host, request `http://127.0.0.1:7080/api/health`.
-7. In a browser on the approved network, open `http://<server-IP>:7080`.
+---
 
-Expected result: the health endpoint responds and the dashboard loads. This does not test audio delivery. Container application code is bind-mounted from `backend/app`; updating the image alone does not replace that mounted code. Use an access-controlled operating network rather than assuming this dashboard supplies an authentication boundary.
+## Operational Scope & Capabilities
 
-`deploy-linux.sh` also changes Git's database tracking/filemode behavior and storage permissions before starting Compose. Review those effects before using it; the explicit Compose procedure above does not require executing that script.
+- **Scheduled Announcements (`Asia/Jakarta`):** APScheduler submits timed broadcasts to `audio_engine.py`, which coordinates sessions, target conflicts, priorities, and a routine queue.
+- **Speaker Targeting & Legacy Migration:** Supports either **all speakers** (`target_mode: all`) or **selected speakers** (`target_mode: speaker`). On startup, legacy group/zone/hybrid schedules are migrated automatically to `target_speakers` and logged as `SCHEDULE_MIGRATED`; unmatched legacy schedules remain in `speaker` mode with an empty list so they cancel with `SCHEDULE_WARNING` instead of broadcasting globally. Legacy tables/columns are kept intact.
+- **Web Console & Live Telemetry:** React 19 UI communicates over FastAPI REST APIs and WebSocket updates. `ping_service.py` tracks speaker ICMP reachability, and SQLite stores settings, schedules, speakers, and audit events (`/api/logs`).
+- **Configurable FFmpeg RTP Codec Profiles (`backend/app/audio_codecs.py`):** Active codec is stored as `audio_codec` (default `g722`, mono output). Codec changes apply to subsequent broadcasts only and do not reconfigure physical receivers.
 
-### Run a development instance
+| Profile | Encoder & Audio Rate | RTP Payload | Configured Packet-Size Limit |
+| --- | --- | --- | --- |
+| G.722 *(default)* | `g722`, 16 kHz | `9` | `172` |
+| G.711A / PCMA | `pcm_alaw`, 8 kHz | `8` | `172` |
+| G.711U / PCMU | `pcm_mulaw`, 8 kHz | `0` | `172` |
+| Opus | `libopus`, 48 kHz, 64 kbit/s | `111` (dynamic) | `1200` |
 
-The supplied Docker build uses Node 24, pnpm 12.18.0, and Python 3.12. Use those versions as the development baseline, plus FFmpeg with the required encoders. The frontend package manager is declared in `frontend/package.json`; use its pnpm lockfile rather than creating a second npm lockfile.
+*G.722 uses an 8 kHz RTP clock despite 16 kHz audio sampling. Opus receivers require matching dynamic payload mapping.*
 
-1. At the repository root, create a virtual environment with `python -m venv .venv`.
-2. Activate it: Linux shell `source .venv/bin/activate`, or Windows PowerShell `.\.venv\Scripts\Activate.ps1`.
-3. Install Python dependencies with `python -m pip install -r backend/requirements.txt`.
-4. In `frontend`, install locked packages with `pnpm install --frozen-lockfile` using pnpm 12.18.0.
-5. In `frontend`, run `pnpm run build`.
-6. Back at the repository root, run `python run_server.py` with a test database and isolated speaker destinations.
-7. In a browser, open `http://localhost:7080`.
+---
 
-Expected result: `frontend/dist` exists and the backend serves it. The launcher listens on `0.0.0.0`, so other reachable hosts can access the port unless host/network policy restricts it. Use Ctrl+C to stop the terminal-owned server. Local sound playback additionally uses `ffplay`; codec availability depends on the FFmpeg installation.
+## Known Security Debt & Operational Trade-offs
 
-### Verify a change without broadcasting to physical speakers
+1. **No Application Authentication Boundary:** The web console and REST/WebSocket endpoints do not enforce login. Restrict port `7080` strictly to an access-controlled operating VLAN/LAN.
+2. **Host Networking & Bind-Mounted Code:** `docker-compose.yml` runs with `network_mode: host`, `mem_limit: 150m`, and bind-mounts `./backend/app:/app/backend/app`. Rebuilding the image alone does not replace bind-mounted Python code.
+3. **Physical Verification Limits:** RTP transport does not guarantee acoustic synchronization across horn speakers. ICMP ping verifies IP reachability only, and HTTP `200` on `/api/health` does not prove audible output. Do not rely on this server as the sole emergency-broadcast channel.
+4. **Unpinned Python Requirements:** `backend/requirements.txt` declares lower bounds (`>=`) only (`fastapi>=0.115.0`, `uvicorn>=0.30.0`, `pydantic>=2.8.0`, `apscheduler>=3.10.0`, `python-multipart>=0.0.9`), not exact lockfile pins.
+5. **Host Clock Dependency:** APScheduler uses `Asia/Jakarta`, while `/api/time` labels host local time as WIB. NTP synchronization is managed by the host OS.
 
-1. Inspect `backend/tests/test_audio_codecs.py`; its RTP receivers bind to loopback, not configured hardware.
-2. With the development Python environment active and FFmpeg available, enter `backend` and run `python -m unittest discover -s tests -p "test_*.py"` (covering `test_audio_codecs.py`, `test_schedule_playback.py`, and `test_target_migration.py`).
-3. Back at the repository root, run `node frontend/tests/schedule-toggle.test.cjs`.
-4. In `frontend`, run `pnpm run build`.
-5. In an isolated instance, inspect the affected UI flow before any site-approved receiver test.
+---
 
-Expected result: codec packet tests, playback queue tests, legacy target-migration tests, schedule-toggle checks, and the build pass. These checks do not validate acoustic timing, physical receiver compatibility, or emergency response.
-
-## Operator procedures
-
-### Verify a speaker and codec
-
-Coordinate all audible tests with the site operator. Changing a speaker test or announcement target can transmit audio immediately.
-
-1. In the management console, inspect the intended speaker(s) and their destination address/port.
-2. Under **Pengaturan Sistem → Codec siaran RTP**, select the codec supported by the test receiver.
-3. In that receiver's administration console, configure the matching RTP address, port, payload, and codec according to its vendor documentation and site policy.
-4. In the application, send one approved non-emergency test recording to the isolated test destination.
-5. Have a listener verify reception, then stop the test from the playback controls.
-
-Expected result: only the intended receiver plays the recording and stops as directed. Codec changes affect subsequent broadcasts/tests, not an already-running session, and do not reconfigure the receiver automatically. Do not copy one vendor's amplifier/jitter-buffer settings to every device or use a live emergency siren as a routine test.
-
-### Inspect server and schedule readiness
-
-1. At the Compose repository root, run `docker compose ps`.
-2. At the same location, inspect `docker compose logs --tail=100 audio-server`.
-3. In the console, inspect current playback sessions, queued requests, speaker status, and the next scheduled announcement.
-4. Compare the intended schedule with the site timezone and host clock. APScheduler explicitly uses `Asia/Jakarta`; the `/api/time` display uses local host time with a WIB label.
-5. Check relevant audit events in the console or `/api/logs`.
-
-Expected result: the service is healthy, the intended schedule is enabled, and no unexplained playback/queue errors are present. A correct timezone does not prove NTP synchronization or exact-second delivery; host time synchronization belongs to host administration.
-
-Targeting supports either **all speakers** (`target_mode: all`) or **one or more selected speakers** (`target_mode: speaker`). On startup, any legacy group/zone/hybrid schedules found in an existing database are automatically migrated to `target_speakers` and recorded under the `SCHEDULE_MIGRATED` audit event; legacy tables and columns are left intact rather than dropped. Legacy group/zone schedules with no matching enabled speakers are kept in `speaker` mode with an empty target list so they cancel with a `SCHEDULE_WARNING` instead of broadcasting to all speakers.
-
-### Stop playback and back up the installation
-
-1. In the console, stop the intended active session; the global stop action (`POST /api/stop`) affects playback more broadly and should follow the site's operational decision.
-2. During an agreed outage, stop the application with `docker compose stop audio-server` at the repository root.
-3. Confirm the container has stopped before copying the complete `backend/storage` directory to a protected backup location.
-4. Record the code revision, Compose/configuration files, and receiver configuration with the backup.
-5. When authorized to resume, run `docker compose up -d audio-server` and repeat the readiness checks.
-
-Expected result: the backup includes the SQLite database, any remaining WAL/SHM sidecars, and audio files from the stopped instance. Do not remove database files, reset schedules, or run data initialization as a speculative incident fix. Restarting can reactivate enabled schedules.
-
-## Troubleshooting and escalation
-
-| Symptom | Operator checks | Stop and escalate when |
-|---|---|---|
-| Dashboard/health unavailable | Check container state, port 7080 reachability, and application logs. | Service remains down or host/firewall changes are needed. |
-| Health works but UI is absent | Check `frontend/dist`, `FRONTEND_DIST`, and build output. | A rebuild or static-serving fix is required. |
-| Speaker pings but audio is silent | Check actual destination, receiver codec/payload, FFmpeg errors, and approved RTP routing. | Receiver/network changes are needed; ping alone cannot confirm audio. |
-| Some receivers lag or echo | Record receiver models/settings, route, codec, and test conditions. | Acoustic synchronization matters operationally; involve audio/network support rather than promising identical timing from SSRC values. |
-| Schedule missed or queued | Check enabled state, configured times/timezone, audio file availability, and priority/session conflicts. | Schedule policy, inventory, or code changes are proposed. |
-| Container restarts or is killed | Inspect container state and logs for failures/OOM; note the configured 150m cap and active sessions. | Capacity or resource limits need changing; obtain host-owner review. |
-| Emergency/safety broadcast fails | Follow the site's established alternate announcement and escalation process. | Immediately involve the designated site operator; do not rely on this software as the only emergency channel. |
-
-Escalation route: host/network/receiver availability goes to the site administrator or audio/network support; reproducible application/scheduler faults go to the project contact. The site owner must supply actual duty contacts. Include revision, timestamp/timezone, target, codec, receiver model, sanitized log entry, and expected/actual behavior. Do not publish operational topology, credentials, or private recordings in public issues.
-
-## Configuration reference
-
-| Item | Source/default | Meaning |
-|---|---|---|
-| `PORT` | Launcher default `7080` | HTTP dashboard/API/WebSocket port; healthcheck configuration must match any change. |
-| `MULTICAST_IP`, `MULTICAST_PORT` | `239.255.0.1`, `5004` | Environment defaults; inspect persisted application settings for the active destination. |
-| `TZ` | Compose `Asia/Jakarta` | Host/container timezone; schedule engine also explicitly selects Asia/Jakarta. |
-| `FRONTEND_DIST` | Resolved `frontend/dist` path | Static bundle location used by the backend. |
-| Application database | `backend/storage/pa_system.db` | Settings, schedules, speaker inventory, and audit records. |
-| Uploaded audio | `backend/storage/audio` | Local broadcast recordings. |
-| Local output / multicast | Defaults false / true in `backend/app/config.py` | Review persisted settings before tests. |
-| Resource limit | Compose `mem_limit: 150m` | Configured cap, not a measured memory footprint. |
-
-### RTP codec profiles
-
-The active profile is saved as `audio_codec`; default is `g722`. All profiles request mono output. Source of truth: [`backend/app/audio_codecs.py`](backend/app/audio_codecs.py).
-
-| Choice | Encoder / audio rate | RTP payload | Configured packet-size limit |
-|---|---|---|---|
-| G.722 | `g722`, 16 kHz | 9 | 172 |
-| G.711A / PCMA | `pcm_alaw`, 8 kHz | 8 | 172 |
-| G.711U / PCMU | `pcm_mulaw`, 8 kHz | 0 | 172 |
-| Opus | `libopus`, 48 kHz, 64 kbit/s | 111 dynamic | 1200 |
-
-G.722 uses an 8 kHz RTP clock despite 16 kHz audio sampling. Opus receivers need compatible dynamic payload mapping. The packet-size argument is a configuration limit, not a claim that every codec always emits a 172-byte datagram.
-
-## Dependency reference
-
-| Backend requirement | Declared range |
-|---|---|
-| FastAPI | >=0.115.0 |
-| Uvicorn standard extras | >=0.30.0 |
-| Pydantic | >=2.8.0 |
-| APScheduler | >=3.10.0 |
-| python-multipart | >=0.0.9 |
-
-These Python requirements are lower bounds, not exact locked versions. Frontend `pnpm-lock.yaml` resolves React/React DOM 19.3.1, Tailwind CSS and its Vite plugin 4.3.5, lucide-react 1.71.0, Vite 8.3.7, and pnpm is declared as 12.18.0. The Dockerfile uses Node 24 Alpine and Python 3.12 slim, plus system FFmpeg, ping, timezone data, and curl. See [`frontend/package.json`](frontend/package.json) and [`backend/requirements.txt`](backend/requirements.txt).
-
-## Architecture explanation
-
-React requests REST APIs and receives live WebSocket status from FastAPI. APScheduler submits scheduled work to an audio engine that coordinates sessions, target conflicts, priorities, and a routine queue. FFmpeg encodes/transmits RTP to multicast/unicast destinations; optional ffplay handles host-local playback. Database/audit state is local. A LAN-oriented design is not a verified zero-telemetry or offline-operation guarantee.
+## System Architecture
 
 ```mermaid
 flowchart LR
-    Browser[React operator console] -->|REST and WebSocket| API[FastAPI]
-    API --> DB[(SQLite and audio storage)]
-    Scheduler[APScheduler Asia/Jakarta] --> Engine[Audio engine and priority queue]
+    Browser["React Operator Console"] -->|"REST & WebSocket"| API["FastAPI (:7080)"]
+    API --> DB[("SQLite (pa_system.db) & Audio Files")]
+    Scheduler["APScheduler (Asia/Jakarta)"] --> Engine["Audio Engine & Priority Queue"]
     API --> Engine
-    Engine --> FFmpeg[FFmpeg selected RTP codec]
-    FFmpeg --> Speakers[Multicast and unicast IP speakers]
-    Engine --> Local[Optional local ffplay]
-    Ping[Speaker ping service] --> API
+    Engine --> FFmpeg["FFmpeg (RTP Codec Encoder)"]
+    FFmpeg --> Speakers["Multicast / Unicast IP Speakers"]
+    Engine --> Local["Optional Local ffplay"]
+    Ping["Speaker Ping Service"] --> API
 ```
 
-## Source reference
+---
+
+## Repository Structure
 
 ```text
-backend/app/main.py          HTTP/WebSocket routes and frontend serving
-backend/app/audio_engine.py  Session, target, priority and process control
-backend/app/audio_codecs.py  Codec profiles and RTP command arguments
-backend/app/scheduler.py     Asia/Jakarta schedule execution
-backend/app/database.py      SQLite schema/settings/audit access
-backend/app/config.py        Paths and environment defaults
-backend/tests/              Codec, playback queue, and target-migration tests
-frontend/                   React source, pnpm lockfile and build
-docker-compose.yml          Linux host networking, mounts and resource cap
-run_server.py               Server launcher on all interfaces
+IntanWave-RTPAudio/
+├── backend/
+│   ├── app/
+│   │   ├── audio_codecs.py       # Codec profiles and FFmpeg RTP arguments
+│   │   ├── audio_engine.py       # Session, target, priority, and process control
+│   │   ├── config.py             # Paths and environment defaults
+│   │   ├── database.py           # SQLite schema, settings, and audit access
+│   │   ├── main.py               # HTTP/WebSocket routes and static frontend serving
+│   │   ├── ping_service.py       # ICMP reachability monitoring
+│   │   └── scheduler.py          # Asia/Jakarta schedule execution
+│   ├── storage/audio/            # Uploaded broadcast audio files and pa_system.db
+│   ├── tests/                    # 3 unit test modules (codecs, playback, migration)
+│   └── requirements.txt          # Python backend dependencies (lower bounds)
+├── frontend/
+│   ├── public/logo.png
+│   ├── src/                      # React 19 + Tailwind CSS 4 console
+│   ├── tests/                    # 4 .cjs tests (countdown, save, toggle, websocket)
+│   ├── package.json              # pnpm@12.18.0 manifest
+│   └── pnpm-lock.yaml
+├── Dockerfile                    # Node 24 build + Python 3.12-slim + FFmpeg runner
+├── docker-compose.yml            # Host-network deployment with 150M memory cap
+├── deploy-linux.sh               # Convenience script (modifies Git tracking/perms)
+├── run_server.py                 # Local launcher listening on 0.0.0.0:7080
+└── LICENSE                       # MIT License
 ```
 
-## License
+---
 
-Licensed under [MIT](LICENSE). This documentation revision was checked against source/configuration; it did not start the server, alter live schedules, or transmit to physical speakers.
+## Configuration & Operations
+
+| Item | Default / Source | Meaning |
+| --- | --- | --- |
+| `PORT` | `7080` | HTTP dashboard, REST API, and WebSocket port |
+| `MULTICAST_IP`, `MULTICAST_PORT` | `239.255.0.1`, `5004` | Environment defaults (active destination is persisted in SQLite) |
+| `TZ` | `Asia/Jakarta` | Container timezone for scheduler and logs |
+| `FRONTEND_DIST` | `frontend/dist` | Built frontend directory served by FastAPI |
+| Database / Audio | `backend/storage/pa_system.db`, `backend/storage/audio` | Persistent state and recordings |
+| Resource limit | `mem_limit: 150m` | Configured Compose cap (reservation `64m`) |
+
+**Backup & Safe Stop:** Stop active playback from the console, run `docker compose stop audio-server`, confirm the container stopped, and back up the entire `backend/storage/` directory (including any WAL/SHM sidecars). On the `pelindo-org` server, `create-recovery-snapshot.sh` performs an online SQLite backup (`intanwave.db`) without stopping the service.
+
+**Quick Troubleshooting:**
+- *Dashboard down:* check `docker compose ps`, port `7080`, and `docker compose logs --tail=100 audio-server`.
+- *Health OK but UI missing:* confirm `frontend/dist` exists and matches `FRONTEND_DIST`.
+- *Speaker pings but silent:* verify destination IP/port, matching receiver codec/payload, FFmpeg errors, and multicast VLAN routing.
+- *Echo/lag across speakers:* record receiver models, codecs, and network path; escalate to audio/network support.
+
+---
+
+## Local Development, Testing & License
+
+Requires Python 3.12, FFmpeg (plus `ffplay` for local audio output), Node.js 24, and `pnpm@12.18.0`.
+
+```bash
+python -m venv .venv
+# Linux: source .venv/bin/activate | PowerShell: .\.venv\Scripts\Activate.ps1
+python -m pip install -r backend/requirements.txt
+
+cd frontend
+pnpm install --frozen-lockfile
+pnpm run build
+cd ..
+
+# Run server (use a test DB and isolated speaker targets)
+python run_server.py
+```
+
+**Automated Tests (safe, no physical speaker broadcast):**
+
+```bash
+# Backend: 3 unittest modules (loopback RTP receivers)
+cd backend && python -m unittest discover -s tests -p "test_*.py" && cd ..
+
+# Frontend: 4 standalone checks
+node frontend/tests/countdown.test.cjs
+node frontend/tests/schedule-save.test.cjs
+node frontend/tests/schedule-toggle.test.cjs
+node frontend/tests/websocket-lifecycle.test.cjs
+```
+
+Licensed under the [MIT License](LICENSE).
