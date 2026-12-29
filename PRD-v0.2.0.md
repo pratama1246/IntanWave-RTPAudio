@@ -1,18 +1,18 @@
-# PRD — IP Audio PA System
+# PRD — RTP Audio Broadcast System
 
 **Version:** 0.2.0  
 **Status:** Draft / Prototype
 
 ## 1. Overview
 
-IP Audio PA System is a centralized network audio system built around the existing **dedicated Windows PC currently used for office alarms**.
+The RTP Audio Broadcast System is a centralized network audio system built around the existing **dedicated Windows PC currently used for office alarms**.
 
-The Windows PC currently uses Free Alarm Clock and sends audio to an amplifier and internal office speakers. The new system will eventually make this PC the central PA server while also acting as a local audio endpoint.
+The Windows PC currently uses Free Alarm Clock and sends audio to an amplifier and internal office speakers. The new system will eventually make this PC the central RTP audio server while also acting as a local audio endpoint.
 
 The same server will broadcast audio to IP speakers through **RTP multicast**.
 
 ```text
-                    Windows PA Server
+                    Windows Audio Server
                  ┌─────────────────────┐
                  │ Audio Library       │
                  │ Scheduler           │
@@ -35,7 +35,7 @@ The same server will broadcast audio to IP speakers through **RTP multicast**.
 
 ## 2. Problem
 
-Current IP speakers can store audio files individually. The internal office PA uses a separate Windows PC + Free Alarm Clock + amplifier.
+Current IP speakers can store audio files individually. The internal office audio system uses a separate Windows PC + Free Alarm Clock + amplifier.
 
 The target system centralizes:
 
@@ -51,7 +51,7 @@ The IP speakers should receive audio over the network instead of requiring perma
 
 ### Primary
 
-1. Use the existing Windows alarm PC as the initial PA server.
+1. Use the existing Windows alarm PC as the initial RTP audio server.
 2. Stream audio to IP speakers using RTP multicast.
 3. Play audio through the Windows PC's existing amplifier output.
 4. Store audio centrally.
@@ -122,7 +122,7 @@ RTP multicast should be treated conceptually as a **virtual network audio cable*
 ```text
 Audio File
     ↓
-Windows PA Server
+Windows Audio Server
     ↓
 Audio Processing
     ├──────────────► RTP Multicast ─────► IP Speakers
@@ -222,7 +222,7 @@ Multicast
 The server shall support:
 
 ```text
-PA Server
+RTP Audio Server
   ↓
 Windows Audio
   ↓
@@ -286,7 +286,7 @@ Free Alarm Clock
        ↓
    replaced by
        ↓
-PA Server Scheduler
+RTP Audio Server Scheduler
 ```
 
 ## 8. Dashboard
@@ -295,7 +295,7 @@ PA Server Scheduler
 
 ```text
 ┌─────────────────────────────────────┐
-│             PA CONTROL              │
+│            AUDIO CONTROL            │
 ├─────────────────────────────────────┤
 │ ● STREAMING                         │
 │ Indonesia Raya                      │
@@ -444,7 +444,7 @@ Internal Speakers
 
 PROTOTYPE
 
-PA Server
+RTP Audio Server
       ├────► RTP Multicast ────► IP Speakers
       │
       └────► Windows Audio ────► Amplifier ────► Internal Speakers
@@ -452,7 +452,7 @@ PA Server
 
 FUTURE
 
-PA Server
+RTP Audio Server
       ├────► RTP Multicast ────► IP Speakers
       │
       └────► Windows Audio ────► Amplifier ────► Internal Speakers
@@ -577,7 +577,7 @@ Use a dedicated test multicast address verified not to conflict with production.
 
 ## 15. Production Safety
 
-The existing SIP/IP Phone/PA system must not be interrupted.
+The existing SIP/IP Phone and external audio systems must not be interrupted.
 
 Testing should:
 

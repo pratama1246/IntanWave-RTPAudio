@@ -1,4 +1,4 @@
-# PRD — IP Audio PA System (Port & Maritime Operations)
+# PRD — RTP Audio Broadcast System (Port & Maritime Operations)
 
 **Version:** 0.3.0  
 **Status:** Approved Specification  
@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary & Context
 
-Sistem ini adalah **Centralized IP Audio Public Address (PA) & Broadcast System** yang dirancang khusus untuk lingkungan operasional **Pelabuhan**. Sistem ini menggantikan pemutaran alarm/audio manual yang terfragmentasi (sebelumnya menggunakan *Free Alarm Clock* pada PC Windows dan file audio lokal yang tersimpan terpisah di tiap unit IP Speaker).
+Sistem ini adalah **Centralized RTP Audio Broadcast System** yang dirancang khusus untuk lingkungan operasional **Pelabuhan**. Sistem ini menggantikan pemutaran alarm/audio manual yang terfragmentasi (sebelumnya menggunakan *Free Alarm Clock* pada PC Windows dan file audio lokal yang tersimpan terpisah di tiap unit IP Speaker).
 
 Sistem baru menyatukan kontrol pemutaran, penjadwalan otomatis (K3 rutin, apel, lagu kebangsaan), serta transmisi audio langsung ke dua jalur keluaran fisik secara serempak tanpa latensi yang mengganggu.
 
@@ -134,7 +134,7 @@ Fitur berikut telah dipetakan dan disiapkan arsitekturnya, tetapi diimplementasi
 1. **EWS (Early Warning System) Sirine Pelabuhan**:
    * 1 Tombol Sirine Evakuasi Bencana/Darurat dengan prioritas mutlak (override/cut-off audio rutin).
 2. **SIP / IP Phone Speed-Dial Announcement**:
-   * Integrasi IP Phone Control Room untuk live paging via SIP extension dial.
+   * Integrasi IP Phone Control Room untuk siaran suara langsung via SIP extension dial.
 3. **Admin Live Mic Capture Tray Tool**:
    * Aplikasi client native ringan (mini-tray `.exe`) di laptop admin untuk broadcast mic/system audio secara langsung tanpa hambatan izin HTTPS browser.
 4. **Multi-Zone Broadcasting**:
