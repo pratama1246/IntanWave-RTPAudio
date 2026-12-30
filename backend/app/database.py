@@ -350,15 +350,24 @@ def update_speaker(
     name: str,
     ip_address: str,
     port: int,
-    enabled: int = 1
+    enabled: int = 1,
+    reset_status: bool = False
 ):
     with get_db() as conn:
         cursor = conn.cursor()
-        cursor.execute("""
-            UPDATE speakers 
-            SET name = ?, ip_address = ?, port = ?, enabled = ?
-            WHERE id = ?
-        """, (name, ip_address, port, enabled, speaker_id))
+        if reset_status:
+            cursor.execute("""
+                UPDATE speakers 
+                SET name = ?, ip_address = ?, port = ?, enabled = ?,
+                    status = 'unknown', latency_ms = 0, last_checked = NULL
+                WHERE id = ?
+            """, (name, ip_address, port, enabled, speaker_id))
+        else:
+            cursor.execute("""
+                UPDATE speakers 
+                SET name = ?, ip_address = ?, port = ?, enabled = ?
+                WHERE id = ?
+            """, (name, ip_address, port, enabled, speaker_id))
         conn.commit()
 
 def delete_speaker(speaker_id: int):

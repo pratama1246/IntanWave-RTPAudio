@@ -452,6 +452,8 @@ export default function App() {
   const [, setIsPlayingToSpeakers] = useState(false);
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
   const [scheduleError, setScheduleError] = useState('');
+  const [speakerError, setSpeakerError] = useState('');
+  const [settingsError, setSettingsError] = useState('');
   const [isSavingSpeaker, setIsSavingSpeaker] = useState(false);
 
   // Modals & Navigation
@@ -1119,6 +1121,7 @@ export default function App() {
   // Open Add Speaker Modal
   const handleOpenAddSpeaker = () => {
     setEditingSpeaker(null);
+    setSpeakerError('');
     setSpeakerForm({
       name: '',
       ip_address: '',
@@ -1130,6 +1133,7 @@ export default function App() {
   // Open Edit Speaker Modal
   const handleOpenEditSpeaker = (speaker) => {
     setEditingSpeaker(speaker);
+    setSpeakerError('');
     setSpeakerForm({
       name: speaker.name,
       ip_address: speaker.ip_address,
@@ -1142,31 +1146,38 @@ export default function App() {
   const handleSaveSpeaker = async (e) => {
     e.preventDefault();
     if (isSavingSpeaker) return;
+    setSpeakerError('');
     setIsSavingSpeaker(true);
     try {
       const payload = {
-        name: speakerForm.name,
-        ip_address: speakerForm.ip_address,
-        port: speakerForm.port || 5004
+        name: speakerForm.name.trim(),
+        ip_address: speakerForm.ip_address.trim(),
+        port: Number(speakerForm.port),
+        ...(editingSpeaker ? { enabled: editingSpeaker.enabled ?? 1 } : {})
       };
 
-      if (editingSpeaker) {
-        await fetch(`/api/speakers/${editingSpeaker.id}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
-      } else {
-        await fetch('/api/speakers', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
-        });
+      const response = editingSpeaker
+        ? await fetch(`/api/speakers/${editingSpeaker.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          })
+        : await fetch('/api/speakers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        setSpeakerError(err.detail || 'Gagal menyimpan konfigurasi speaker');
+        return;
       }
+
       setShowSpeakerModal(false);
       fetchData();
     } catch (err) {
-      alert('Gagal menyimpan speaker: ' + err);
+      setSpeakerError(err?.message || 'Gagal menghubungi server');
     } finally {
       setIsSavingSpeaker(false);
     }
@@ -1451,11 +1462,17 @@ export default function App() {
   // Save Settings
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    setSettingsError('');
     try {
+      const payload = {
+        ...settings,
+        multicast_ip: (settings.multicast_ip || '').trim(),
+        multicast_port: (settings.multicast_port || '').toString().trim()
+      };
       const response = await fetch('/api/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(settings)
+        body: JSON.stringify(payload)
       });
       if (!response.ok) {
         const error = await response.json().catch(() => ({}));
@@ -1464,7 +1481,7 @@ export default function App() {
       setShowSettings(false);
       fetchData();
     } catch (err) {
-      alert('Gagal menyimpan pengaturan: ' + err);
+      setSettingsError(err?.message || 'Pengaturan gagal disimpan');
     }
   };
 
@@ -1650,7 +1667,7 @@ export default function App() {
 
             {/* Network Settings Trigger */}
             <button
-              onClick={() => setShowSettings(true)}
+              onClick={() => { setSettingsError(''); setShowSettings(true); }}
               className="p-2 text-slate-600 hover:text-blue-600 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
               title="Pengaturan Jaringan"
             >
@@ -2456,7 +2473,7 @@ export default function App() {
       {/* MODAL: TAMBAH / EDIT SPEAKER                               */}
       {/* ========================================================= */}
       {showSpeakerModal && (
-        <Modal title={<> {editingSpeaker ? 'Edit Konfigurasi Speaker' : 'Tambah Speaker Baru'} </>} description={<> Pengaturan perangkat IP Speaker Fisik </>} onClose={() => setShowSpeakerModal(false)} size="md">
+        <Modal title={<> {editingSpeaker ? 'Edit Konfigurasi Speaker' : 'Tambah Speaker Baru'} </>} description={<> Pengaturan perangkat IP Speaker Fisik </>} onClose={() => { setSpeakerError(''); setShowSpeakerModal(false); }} size="md">
 
             <form onSubmit={handleSaveSpeaker} className="space-y-3.5">
               <div>
@@ -2489,17 +2506,23 @@ export default function App() {
                   <input
                     type="number"
                     required
+                    min={1}
+                    max={65535}
                     value={speakerForm.port}
-                    onChange={e => setSpeakerForm({ ...speakerForm, port: parseInt(e.target.value) || 5004 })}
+                    onChange={e => setSpeakerForm({ ...speakerForm, port: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:ring-2 focus:ring-blue-500 outline-hidden"
                   />
                 </div>
               </div>
 
+              {speakerError && (
+                <p className="form-error" role="alert">{speakerError}</p>
+              )}
+
               <div className="modal-actions pt-1.5 flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowSpeakerModal(false)}
+                  onClick={() => { setSpeakerError(''); setShowSpeakerModal(false); }}
                   className="px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100"
                 >
                   Batal
@@ -2731,7 +2754,7 @@ export default function App() {
       {/* MODAL: PENGATURAN SISTEM & TOMBOL CEPAT                   */}
       {/* ========================================================= */}
       {showSettings && (
-        <Modal title={<> Pengaturan Sistem </>} description={<> Atur tombol siaran, codec, dan jaringan </>} onClose={() => setShowSettings(false)} size="md">
+        <Modal title={<> Pengaturan Sistem </>} description={<> Atur tombol siaran, codec, dan jaringan </>} onClose={() => { setSettingsError(''); setShowSettings(false); }} size="md">
 
             <form onSubmit={handleSaveSettings} className="space-y-4">
               {/* Seksi Tombol Cepat */}
@@ -2812,6 +2835,7 @@ export default function App() {
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">Alamat IP Multicast</label>
                     <input
                       type="text"
+                      required
                       value={settings.multicast_ip || ''}
                       onChange={e => setSettings({ ...settings, multicast_ip: e.target.value })}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:ring-2 focus:ring-blue-500 outline-hidden"
@@ -2821,6 +2845,7 @@ export default function App() {
                     <label className="block text-[11px] font-medium text-slate-600 mb-1">Port UDP Multicast</label>
                     <input
                       type="text"
+                      required
                       value={settings.multicast_port || ''}
                       onChange={e => setSettings({ ...settings, multicast_port: e.target.value })}
                       className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs focus:ring-2 focus:ring-blue-500 outline-hidden"
@@ -2829,10 +2854,14 @@ export default function App() {
                 </div>
               </div>
 
+              {settingsError && (
+                <p className="form-error" role="alert">{settingsError}</p>
+              )}
+
               <div className="modal-actions pt-2 flex justify-end gap-2 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setShowSettings(false)}
+                  onClick={() => { setSettingsError(''); setShowSettings(false); }}
                   className="px-3.5 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:bg-slate-100 cursor-pointer"
                 >
                   Batal

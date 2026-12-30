@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -452,14 +453,19 @@ def delete_playback_queue_item(queue_id: str):
     return {"message": f"Item antrean {queue_id} dihapus", "status": audio_engine.get_status()}
 
 # --- SPEAKERS MONITORING & CRUD ---
-def validate_speaker_ip(ip_str: str) -> str:
+def validate_ip_address(ip_str: str, *, allow_pending: bool = False) -> str:
     raw = (ip_str or "").strip()
-    if raw.startswith("pending-") and re.fullmatch(r"pending-[A-Za-z0-9_.-]+", raw):
+    if not raw:
+        raise HTTPException(status_code=400, detail="Alamat IP tidak boleh kosong")
+    if allow_pending and raw.startswith("pending-") and re.fullmatch(r"pending-[A-Za-z0-9_.-]+", raw):
         return raw
     try:
         return str(ipaddress.ip_address(raw))
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Format IP Address tidak valid: '{raw}'")
+
+def validate_speaker_ip(ip_str: str) -> str:
+    return validate_ip_address(ip_str, allow_pending=True)
 
 def validate_speaker_port(port: int) -> int:
     try:
@@ -479,7 +485,7 @@ class SpeakerUpdate(BaseModel):
     name: str
     ip_address: str
     port: int = 5004
-    enabled: int = 1
+    enabled: Optional[int] = None
 
 @app.get("/api/speakers")
 def list_speakers():
@@ -495,6 +501,8 @@ async def add_speaker(s: SpeakerCreate):
         log_event("SPEAKER_ADDED", f"Menambah speaker '{safe_name}' ({safe_ip})")
         await manager.broadcast({"type": "speakers_update", "speakers": get_all_speakers()})
         return {"message": "Speaker berhasil ditambahkan", "id": new_id}
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail=f"IP Address '{safe_ip}' sudah digunakan oleh speaker lain")
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Gagal menambah speaker: {e}")
 
@@ -506,7 +514,12 @@ async def edit_speaker(speaker_id: int, s: SpeakerUpdate):
     safe_ip = validate_speaker_ip(s.ip_address)
     safe_port = validate_speaker_port(s.port)
     safe_name = sanitize_label(s.name) or existing["name"]
-    update_speaker(speaker_id, safe_name, safe_ip, safe_port, enabled=s.enabled)
+    enabled = existing["enabled"] if s.enabled is None else s.enabled
+    ip_changed = safe_ip != existing["ip_address"]
+    try:
+        update_speaker(speaker_id, safe_name, safe_ip, safe_port, enabled=enabled, reset_status=ip_changed)
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail=f"IP Address '{safe_ip}' sudah digunakan oleh speaker lain")
     log_event("SPEAKER_UPDATED", f"Memperbarui speaker '{safe_name}' ({safe_ip})")
     await manager.broadcast({"type": "speakers_update", "speakers": get_all_speakers()})
     return {"message": "Speaker berhasil diperbarui"}
@@ -712,9 +725,9 @@ def read_settings():
 def save_settings(payload: dict):
     if "audio_codec" in payload and (not isinstance(payload["audio_codec"], str) or payload["audio_codec"] not in CODECS):
         raise HTTPException(status_code=422, detail="Codec audio tidak didukung")
-    if "multicast_ip" in payload and payload["multicast_ip"]:
-        payload["multicast_ip"] = validate_speaker_ip(str(payload["multicast_ip"]))
-    if "multicast_port" in payload and payload["multicast_port"]:
+    if "multicast_ip" in payload:
+        payload["multicast_ip"] = validate_ip_address(str(payload["multicast_ip"] or ""), allow_pending=False)
+    if "multicast_port" in payload:
         payload["multicast_port"] = str(validate_speaker_port(payload["multicast_port"]))
     update_settings(payload)
     return {"message": "Pengaturan disimpan", "settings": get_settings()}
